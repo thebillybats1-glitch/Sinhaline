@@ -105,7 +105,14 @@ export function TurnDetailSheet({
 
         {turn.fallbackFrom && (
           <div className="mb-3 rounded-xl border border-sky-200 bg-sky-50 px-3 py-2 text-xs text-sky-900">
-            Used Gemini fallback ({turn.fallbackFrom} unavailable
+            {turn.sttEngine === "whisper-native"
+              ? "Used offline Whisper fallback"
+              : turn.sttEngine === "gemini-flash-audio"
+                ? "Used Gemini fallback"
+                : turn.sttEngine
+                  ? `Used ${turn.sttEngine} fallback`
+                  : "Used fallback engine"}{" "}
+            ({turn.fallbackFrom} unavailable
             {turn.fallbackReason ? `: ${turn.fallbackReason}` : ""}).
           </div>
         )}

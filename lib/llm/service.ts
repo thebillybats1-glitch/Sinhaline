@@ -72,10 +72,54 @@ export function resolveLlmClient(
   return null;
 }
 
-export function stripJsonCodeFences(raw: string): string {
+function extractOutermostJsonObject(text: string): string | null {
+  const start = text.indexOf("{");
+  if (start === -1) return null;
+
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+
+  for (let i = start; i < text.length; i++) {
+    const ch = text[i]!;
+    if (inString) {
+      if (escaped) {
+        escaped = false;
+      } else if (ch === "\\") {
+        escaped = true;
+      } else if (ch === '"') {
+        inString = false;
+      }
+      continue;
+    }
+
+    if (ch === '"') {
+      inString = true;
+    } else if (ch === "{") {
+      depth++;
+    } else if (ch === "}") {
+      depth--;
+      if (depth === 0) {
+        return text.slice(start, i + 1).trim();
+      }
+    }
+  }
+
+  return null;
+}
+
+export function extractJsonPayload(raw: string): string {
   const trimmed = raw.trim();
-  const fenced = trimmed.match(/^```(?:json)?\s*([\s\S]*?)\s*```$/i);
-  return fenced ? fenced[1]!.trim() : trimmed;
+  const fenced = trimmed.match(/```(?:json)?\s*([\s\S]*?)\s*```/i);
+  if (fenced && fenced[1]) {
+    return fenced[1].trim();
+  }
+  const balanced = extractOutermostJsonObject(trimmed);
+  return balanced ?? trimmed;
+}
+
+export function stripJsonCodeFences(raw: string): string {
+  return extractJsonPayload(raw);
 }
 
 async function generateValidatedJson<T>(
@@ -89,7 +133,7 @@ async function generateValidatedJson<T>(
 
   for (let attempt = 0; attempt < 2; attempt++) {
     const raw = await client.generateJson(systemPrompt, attemptPrompt);
-    const cleaned = stripJsonCodeFences(raw);
+    const cleaned = extractJsonPayload(raw);
 
     let parsedJson: unknown;
     try {

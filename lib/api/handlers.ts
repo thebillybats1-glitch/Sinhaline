@@ -421,6 +421,19 @@ async function readJsonBody(
 ): Promise<{ ok: true; data: unknown } | { ok: false; status: number; error: string }> {
   const preBody = (req as IncomingMessage & { body?: unknown }).body;
   if (preBody !== undefined && preBody !== null && typeof preBody === "object" && !(preBody instanceof Uint8Array)) {
+    let serialized: string;
+    try {
+      serialized = JSON.stringify(preBody);
+    } catch {
+      return { ok: false, status: 400, error: "Invalid JSON request body." };
+    }
+    if (Buffer.byteLength(serialized, "utf8") > MAX_JSON_BYTES) {
+      return {
+        ok: false,
+        status: 413,
+        error: new PayloadTooLargeError(MAX_JSON_BYTES).message
+      };
+    }
     return { ok: true, data: preBody };
   }
 

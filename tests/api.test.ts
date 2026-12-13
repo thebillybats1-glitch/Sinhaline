@@ -404,4 +404,25 @@ describe("API handlers", () => {
     expect(blockedRes.res.statusCode).toBe(200);
     expect(blockedRes.headers.get("access-control-allow-origin")).toBeUndefined();
   });
+
+  it("enforces MAX_JSON_BYTES on pre-parsed req.body objects", async () => {
+    const oversizedPayload = {
+      sinhalaText: "a".repeat(260 * 1024),
+      history: []
+    };
+    const req = createMockReq({
+      method: "POST",
+      url: "/api/translate-and-suggest",
+      body: oversizedPayload
+    });
+    const res = createMockRes();
+
+    await handleTranslateAndSuggest(req, res.res, {
+      env: { GEMINI_API_KEY: "AQ.k1" },
+      rateLimiter: new RateLimiter(60, 60_000)
+    });
+
+    expect(res.res.statusCode).toBe(413);
+    expect(String(res.json().error)).toContain("exceeds");
+  });
 });

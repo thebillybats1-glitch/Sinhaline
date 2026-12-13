@@ -143,9 +143,24 @@ export class GeminiFlashAudioAdapter implements SpeechToText {
     const url = buildGeminiEndpoint(this.model, this.endpoint);
     const startedAt = performance.now();
     const maxAttempts = Math.max(this.apiKeys.length, 3);
+    const authFailedKeyIndices = new Set<number>();
+    const triedKeyIndices = new Set<number>();
+    let keyCursor = startIdx;
 
     for (let attempt = 0; attempt < maxAttempts; attempt++) {
-      const keyIdx = (startIdx + attempt) % this.apiKeys.length;
+      let keyIdx = -1;
+      for (let step = 0; step < this.apiKeys.length; step++) {
+        const candidateIdx = (keyCursor + step) % this.apiKeys.length;
+        if (!authFailedKeyIndices.has(candidateIdx)) {
+          keyIdx = candidateIdx;
+          keyCursor = (candidateIdx + 1) % this.apiKeys.length;
+          break;
+        }
+      }
+      if (keyIdx === -1) {
+        break;
+      }
+      triedKeyIndices.add(keyIdx);
       const apiKey = this.apiKeys[keyIdx]!;
 
       let response: Response;
@@ -184,16 +199,24 @@ export class GeminiFlashAudioAdapter implements SpeechToText {
             response.status === 502 ||
             response.status === 503 ||
             response.status === 504);
-        const canRetry =
-          attempt < maxAttempts - 1 &&
-          (sttError.code === "RATE_LIMIT" ||
-            sttError.code === "AUTH_ERROR" ||
-            isTransientServer);
 
-        if (canRetry) {
+        if (sttError.code === "AUTH_ERROR") {
+          authFailedKeyIndices.add(keyIdx);
+          if (attempt < maxAttempts - 1 && triedKeyIndices.size < this.apiKeys.length) {
+            lastError = sttError;
+            continue;
+          }
+          throw sttError;
+        }
+
+        if (attempt < maxAttempts - 1 && (sttError.code === "RATE_LIMIT" || isTransientServer)) {
           lastError = sttError;
-          if (isTransientServer && this.retryDelayMs > 0) {
-            await delayMs(this.retryDelayMs * (attempt + 1));
+          if (this.retryDelayMs > 0) {
+            const backoffMs =
+              sttError.code === "RATE_LIMIT"
+                ? this.retryDelayMs * 2 ** attempt
+                : this.retryDelayMs * (attempt + 1);
+            await delayMs(backoffMs);
           }
           continue;
         }

@@ -130,19 +130,33 @@ function toErrorState(err: unknown, fallbackMessage: string): AppErrorState {
 }
 
 export function App() {
-  const [conversations, setConversations] = useState<Conversation[]>(() => {
-    const loaded = loadConversations();
-    return loaded.length > 0 ? loaded : [createConversation()];
-  });
+  const initialBootstrapRef = useRef<{
+    conversations: Conversation[];
+    activeId: string;
+    suggestedReplies: SuggestedReply[];
+  } | null>(null);
 
-  const [activeId, setActiveId] = useState<string>(() => {
-    const saved = loadActiveConversationId();
+  if (initialBootstrapRef.current === null) {
     const loaded = loadConversations();
-    if (saved && loaded.some((c) => c.id === saved)) {
-      return saved;
-    }
-    return loaded[0]?.id ?? "";
-  });
+    const initialConversations = loaded.length > 0 ? loaded : [createConversation()];
+    const savedId = loadActiveConversationId();
+    const initialActive =
+      (savedId ? initialConversations.find((c) => c.id === savedId) : undefined) ??
+      initialConversations[0]!;
+    initialBootstrapRef.current = {
+      conversations: initialConversations,
+      activeId: initialActive.id,
+      suggestedReplies: getStarterRepliesForConversation(initialActive)
+    };
+  }
+
+  const [conversations, setConversations] = useState<Conversation[]>(
+    () => initialBootstrapRef.current!.conversations
+  );
+
+  const [activeId, setActiveId] = useState<string>(
+    () => initialBootstrapRef.current!.activeId
+  );
 
   const [settings, setSettings] = useState<AppSettings>(() => loadSettings());
   const [consentDismissed, setConsentDismissed] = useState<boolean>(() =>
@@ -156,13 +170,9 @@ export function App() {
   const [screen, setScreen] = useState<ActiveScreen>("conversation");
   const [selectedTurn, setSelectedTurn] = useState<Turn | null>(null);
   const [replyChip, setReplyChip] = useState<SuggestedReply | undefined>(undefined);
-  const [suggestedReplies, setSuggestedReplies] = useState<SuggestedReply[]>(() => {
-    const loaded = loadConversations();
-    const saved = loadActiveConversationId();
-    const initial =
-      (saved ? loaded.find((c) => c.id === saved) : undefined) ?? loaded[0];
-    return initial ? getStarterRepliesForConversation(initial) : [];
-  });
+  const [suggestedReplies, setSuggestedReplies] = useState<SuggestedReply[]>(
+    () => initialBootstrapRef.current!.suggestedReplies
+  );
   const [busyLabel, setBusyLabel] = useState<string | null>(null);
   const [errorState, setErrorState] = useState<AppErrorState | null>(null);
   const [rerecordTurnId, setRerecordTurnId] = useState<string | null>(null);
@@ -277,15 +287,28 @@ export function App() {
     return () => document.removeEventListener("visibilitychange", onVisibilityChange);
   }, [requestSttWarmup]);
 
-  const updateActiveConversation = useCallback(
-    (updater: (prev: Conversation) => Conversation) => {
-      const targetId = activeConversationRef.current.id;
-      activeConversationRef.current = updater(activeConversationRef.current);
+  const updateConversationById = useCallback(
+    (targetId: string, updater: (prev: Conversation) => Conversation) => {
+      if (activeConversationRef.current.id === targetId) {
+        const nextConv = updater(activeConversationRef.current);
+        activeConversationRef.current = nextConv;
+        setConversations((prevList) =>
+          prevList.map((c) => (c.id === targetId ? nextConv : c))
+        );
+        return;
+      }
       setConversations((prevList) =>
         prevList.map((c) => (c.id === targetId ? updater(c) : c))
       );
     },
     []
+  );
+
+  const updateActiveConversation = useCallback(
+    (updater: (prev: Conversation) => Conversation) => {
+      updateConversationById(activeConversationRef.current.id, updater);
+    },
+    [updateConversationById]
   );
 
   const stopLiveListen = useCallback(
@@ -347,12 +370,7 @@ export function App() {
     const targetConversationId = activeConversationRef.current.id;
 
     const mutateTargetConversation = (updater: (prev: Conversation) => Conversation) => {
-      if (activeConversationRef.current.id === targetConversationId) {
-        activeConversationRef.current = updater(activeConversationRef.current);
-      }
-      setConversations((prevList) =>
-        prevList.map((c) => (c.id === targetConversationId ? updater(c) : c))
-      );
+      updateConversationById(targetConversationId, updater);
     };
 
     const queue = new LiveTurnQueue(
@@ -604,25 +622,27 @@ export function App() {
     fallbackReason?: string;
     replaceTurnId?: string;
   }) => {
+    const targetConversation = activeConversationRef.current;
+    const targetConversationId = targetConversation.id;
     setBusyLabel("Translating...");
     const history = buildHistoryWindow(
-      activeConversation.turns,
+      targetConversation.turns,
       params.replaceTurnId
     );
     const translated = await translateAndSuggestHybrid({
       sinhalaText: params.sinhalaText,
       history,
-      conversationNote: activeConversation.note,
-      isOnline,
-      connectivityMode: settings.connectivityMode,
-      accessCode: settings.accessCode,
-      apiBaseUrl: settings.apiBaseUrl
+      conversationNote: targetConversation.note,
+      isOnline: isOnlineRef.current,
+      connectivityMode: settingsRef.current.connectivityMode,
+      accessCode: settingsRef.current.accessCode,
+      apiBaseUrl: settingsRef.current.apiBaseUrl
     });
 
     const now = new Date().toISOString();
     if (params.replaceTurnId) {
       let updatedTurn: Turn | null = null;
-      updateActiveConversation((conv) => ({
+      updateConversationById(targetConversationId, (conv) => ({
         ...conv,
         updatedAt: now,
         turns: conv.turns.map((t) => {
@@ -644,7 +664,9 @@ export function App() {
           return updatedTurn;
         })
       }));
-      setSelectedTurn(updatedTurn);
+      if (activeConversationRef.current.id === targetConversationId) {
+        setSelectedTurn(updatedTurn);
+      }
     } else {
       const newTurn: Turn = {
         id: makeTurnId(),
@@ -663,14 +685,16 @@ export function App() {
         uncertaintyNote: translated.uncertaintyNote,
         status: "ready"
       };
-      updateActiveConversation((conv) => ({
+      updateConversationById(targetConversationId, (conv) => ({
         ...conv,
         updatedAt: now,
         turns: [...conv.turns, newTurn]
       }));
     }
 
-    setSuggestedReplies(translated.suggestedReplies);
+    if (activeConversationRef.current.id === targetConversationId) {
+      setSuggestedReplies(translated.suggestedReplies);
+    }
   };
 
   const handleRecordedAudio = async (
@@ -779,22 +803,24 @@ export function App() {
     turnId: string,
     editedSinhala: string
   ) => {
+    const targetConversation = activeConversationRef.current;
+    const targetConversationId = targetConversation.id;
     setErrorState(null);
     setBusyLabel("Re-translating...");
     try {
-      const history = buildHistoryWindow(activeConversation.turns, turnId);
+      const history = buildHistoryWindow(targetConversation.turns, turnId);
       const translated = await translateAndSuggestHybrid({
         sinhalaText: editedSinhala,
         history,
-        conversationNote: activeConversation.note,
-        isOnline,
-        connectivityMode: settings.connectivityMode,
-        accessCode: settings.accessCode,
-        apiBaseUrl: settings.apiBaseUrl
+        conversationNote: targetConversation.note,
+        isOnline: isOnlineRef.current,
+        connectivityMode: settingsRef.current.connectivityMode,
+        accessCode: settingsRef.current.accessCode,
+        apiBaseUrl: settingsRef.current.apiBaseUrl
       });
 
       const now = new Date().toISOString();
-      updateActiveConversation((conv) => ({
+      updateConversationById(targetConversationId, (conv) => ({
         ...conv,
         updatedAt: now,
         turns: conv.turns.map((t) =>
@@ -814,7 +840,9 @@ export function App() {
             : t
         )
       }));
-      setSuggestedReplies(translated.suggestedReplies);
+      if (activeConversationRef.current.id === targetConversationId) {
+        setSuggestedReplies(translated.suggestedReplies);
+      }
       setSelectedTurn(null);
     } catch (err) {
       setErrorState(toErrorState(err, "Re-translation failed."));

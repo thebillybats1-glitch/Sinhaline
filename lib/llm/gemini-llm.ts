@@ -75,11 +75,27 @@ export class GeminiLlmClient implements LlmClient {
     const startIdx = this.nextKeyIndex % this.apiKeys.length;
     this.nextKeyIndex = (startIdx + 1) % this.apiKeys.length;
     const maxAttempts = Math.max(this.apiKeys.length, 3);
+    const authFailedKeyIndices = new Set<number>();
+    const triedKeyIndices = new Set<number>();
+    let keyCursor = startIdx;
 
     let lastError: LlmError | undefined;
 
     for (let attempt = 0; attempt < maxAttempts; attempt++) {
-      const apiKey = this.apiKeys[(startIdx + attempt) % this.apiKeys.length]!;
+      let keyIdx = -1;
+      for (let step = 0; step < this.apiKeys.length; step++) {
+        const candidateIdx = (keyCursor + step) % this.apiKeys.length;
+        if (!authFailedKeyIndices.has(candidateIdx)) {
+          keyIdx = candidateIdx;
+          keyCursor = (candidateIdx + 1) % this.apiKeys.length;
+          break;
+        }
+      }
+      if (keyIdx === -1) {
+        break;
+      }
+      triedKeyIndices.add(keyIdx);
+      const apiKey = this.apiKeys[keyIdx]!;
 
       let response: Response;
       try {
@@ -106,19 +122,30 @@ export class GeminiLlmClient implements LlmClient {
       if (!response.ok) {
         const detail = sanitizeKeys(await readGeminiError(response), this.apiKeys);
         const llmError = mapGeminiHttpError(response.status, detail);
-        const isTransient =
-          llmError.code === "RATE_LIMIT" ||
-          llmError.code === "AUTH_ERROR" ||
-          (llmError.code === "SERVER_ERROR" &&
-            (response.status === 500 ||
-              response.status === 502 ||
-              response.status === 503 ||
-              response.status === 504));
+        const isTransientServer =
+          llmError.code === "SERVER_ERROR" &&
+          (response.status === 500 ||
+            response.status === 502 ||
+            response.status === 503 ||
+            response.status === 504);
 
-        if (attempt < maxAttempts - 1 && isTransient) {
+        if (llmError.code === "AUTH_ERROR") {
+          authFailedKeyIndices.add(keyIdx);
+          if (attempt < maxAttempts - 1 && triedKeyIndices.size < this.apiKeys.length) {
+            lastError = llmError;
+            continue;
+          }
+          throw llmError;
+        }
+
+        if (attempt < maxAttempts - 1 && (llmError.code === "RATE_LIMIT" || isTransientServer)) {
           lastError = llmError;
-          if (llmError.code === "SERVER_ERROR" && this.retryDelayMs > 0) {
-            await sleep(this.retryDelayMs * (attempt + 1));
+          if (this.retryDelayMs > 0) {
+            const backoffMs =
+              llmError.code === "RATE_LIMIT"
+                ? this.retryDelayMs * 2 ** attempt
+                : this.retryDelayMs * (attempt + 1);
+            await sleep(backoffMs);
           }
           continue;
         }

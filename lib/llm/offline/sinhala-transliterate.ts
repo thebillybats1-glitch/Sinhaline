@@ -75,10 +75,10 @@ const VOWEL_SIGNS: Record<string, string> = {
   "\u0DD6": "oo", // ූ
   "\u0DD8": "ru", // ෘ
   "\u0DD9": "e", // ෙ
-  "\u0DDA": "e", // ේ
+  "\u0DDA": "ee", // ේ
   "\u0DDB": "ai", // ෛ
   "\u0DDC": "o", // ො
-  "\u0DDD": "o", // ෝ
+  "\u0DDD": "oo", // ෝ
   "\u0DDE": "au", // ෞ
   "\u0DDF": "lu", // ෟ
   "\u0DF2": "roo", // ෲ
@@ -131,6 +131,19 @@ export function transliterateSinhalaToSinglish(input: string): string {
     if (indep !== undefined) {
       out.push(indep);
       i++;
+      continue;
+    }
+
+    // Handle rephaya: ර (\u0DBB) + ් (\u0DCA) + ZWJ (\u200D) before a consonant
+    if (
+      ch === "\u0DBB" &&
+      i + 3 < chars.length &&
+      chars[i + 1] === HAL_KIRIMA &&
+      chars[i + 2] === ZWJ &&
+      CONSONANTS[chars[i + 3]!] !== undefined
+    ) {
+      out.push("r");
+      i += 3;
       continue;
     }
 

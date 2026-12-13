@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   ArrowLeft,
   Check,
@@ -51,18 +51,32 @@ export function ReplyComposer({
   onAddToConversation,
   onBack
 }: ReplyComposerProps) {
+  const initialRegister: ReplyRegister =
+    initialChip?.tone === "casual" ? "casual" : defaultRegister;
   const [englishText, setEnglishText] = useState(initialChip?.english ?? "");
   const [sinhalaText, setSinhalaText] = useState(initialChip?.sinhala ?? "");
   const [singlishText, setSinglishText] = useState(initialChip?.singlish ?? "");
-  const [register, setRegister] = useState<ReplyRegister>(
-    initialChip?.tone === "casual" ? "casual" : defaultRegister
-  );
+  const [register, setRegister] = useState<ReplyRegister>(initialRegister);
+  const replyCacheRef = useRef<
+    Map<string, { sinhalaText: string; singlishText: string; register: ReplyRegister }>
+  >(new Map());
   const [fullscreenCard, setFullscreenCard] = useState(false);
   const [isSpeaking, setIsSpeaking] = useState(false);
   const [ttsNotice, setTtsNotice] = useState<string | null>(null);
   const [hasSinhalaVoice, setHasSinhalaVoice] = useState(
     () => getSinhalaTtsStatus().hasSinhalaVoice
   );
+
+  useEffect(() => {
+    const trimmed = initialChip?.english.trim();
+    if (trimmed && initialChip?.sinhala.trim()) {
+      replyCacheRef.current.set(`${trimmed}\0${initialRegister}`, {
+        sinhalaText: initialChip.sinhala,
+        singlishText: initialChip.singlish,
+        register: initialRegister
+      });
+    }
+  }, [initialChip, initialRegister]);
 
   useEffect(() => {
     const syncVoice = () => {
@@ -87,16 +101,36 @@ export function ReplyComposer({
     if (!trimmed || busy) return;
     stopSpeaking();
     setIsSpeaking(false);
-    const res = await onGenerateSinhala(trimmed, targetReg);
-    setSinhalaText(res.sinhalaText);
-    setSinglishText(res.singlishText);
-    setRegister(res.register);
+
+    const cacheKey = `${trimmed}\0${targetReg}`;
+    const cached = replyCacheRef.current.get(cacheKey);
+    if (cached) {
+      setSinhalaText(cached.sinhalaText);
+      setSinglishText(cached.singlishText);
+      setRegister(cached.register);
+      return;
+    }
+
+    try {
+      const res = await onGenerateSinhala(trimmed, targetReg);
+      replyCacheRef.current.set(cacheKey, res);
+      setSinhalaText(res.sinhalaText);
+      setSinglishText(res.singlishText);
+      setRegister(res.register);
+    } catch {
+      /* error surfaced via App errorState */
+    }
   };
 
   const handleRegisterChange = async (nextReg: ReplyRegister) => {
+    if (nextReg === register) return;
     setRegister(nextReg);
     if (englishText.trim()) {
-      await handleGenerate(nextReg);
+      try {
+        await handleGenerate(nextReg);
+      } catch {
+        /* error surfaced via App errorState */
+      }
     }
   };
 

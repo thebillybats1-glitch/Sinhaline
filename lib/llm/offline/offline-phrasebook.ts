@@ -670,14 +670,80 @@ function tokenize(norm: string): string[] {
   return norm ? norm.split(" ").filter(Boolean) : [];
 }
 
-function tokenOverlapScore(a: readonly string[], b: readonly string[]): number {
+function tokenOverlapScore(
+  a: readonly string[],
+  b: readonly string[],
+  setB?: ReadonlySet<string>
+): number {
   if (a.length === 0 || b.length === 0) return 0;
-  const setB = new Set(b);
+  const lookup = setB ?? new Set(b);
   let shared = 0;
   for (const tok of a) {
-    if (setB.has(tok)) shared++;
+    if (lookup.has(tok)) shared++;
   }
   return (2 * shared) / (a.length + b.length);
+}
+
+interface IndexedCandidate {
+  norm: string;
+  tokens: readonly string[];
+  tokenSet: ReadonlySet<string>;
+}
+
+interface IndexedPhraseEntry {
+  entry: OfflinePhraseEntry;
+  sinhalaCandidates: readonly IndexedCandidate[];
+  singlishCandidate: IndexedCandidate | null;
+  englishCandidates: readonly IndexedCandidate[];
+}
+
+interface IndexedGlossaryTerm {
+  term: OfflineGlossaryTerm;
+  normSinhala: string;
+}
+
+function indexCandidate(raw: string): IndexedCandidate | null {
+  const norm = normalizeLookupText(raw);
+  if (!norm) return null;
+  const tokens = tokenize(norm);
+  return { norm, tokens, tokenSet: new Set(tokens) };
+}
+
+const INDEXED_PHRASEBOOK: readonly IndexedPhraseEntry[] = OFFLINE_PHRASEBOOK.map((entry) => ({
+  entry,
+  sinhalaCandidates: [entry.sinhala, ...(entry.sinhalaAliases ?? [])]
+    .map(indexCandidate)
+    .filter((c): c is IndexedCandidate => c !== null),
+  singlishCandidate: indexCandidate(entry.singlish),
+  englishCandidates: [entry.english, ...(entry.englishAliases ?? [])]
+    .map(indexCandidate)
+    .filter((c): c is IndexedCandidate => c !== null)
+}));
+
+const INDEXED_GLOSSARY: readonly IndexedGlossaryTerm[] = OFFLINE_GLOSSARY.map((term) => ({
+  term,
+  normSinhala: normalizeLookupText(term.sinhala)
+}));
+
+function scoreIndexedCandidate(
+  queryNorm: string,
+  queryTokens: readonly string[],
+  cand: IndexedCandidate
+): number {
+  let score = tokenOverlapScore(queryTokens, cand.tokens, cand.tokenSet);
+
+  // Substring containment boost for short clear phrases inside longer speech
+  if (
+    cand.norm.length >= 4 &&
+    (queryNorm.includes(cand.norm) || cand.norm.includes(queryNorm))
+  ) {
+    const lenRatio =
+      Math.min(queryNorm.length, cand.norm.length) /
+      Math.max(queryNorm.length, cand.norm.length);
+    score = Math.max(score, 0.55 + lenRatio * 0.4);
+  }
+
+  return score;
 }
 
 export interface PhraseMatchResult {
@@ -691,40 +757,33 @@ export function matchSinhalaPhrase(input: string): PhraseMatchResult | null {
   if (!normInput) return null;
   const inputTokens = tokenize(normInput);
   const inputSinglish = normalizeLookupText(transliterateSinhalaToSinglish(normInput));
+  const inputSinglishTokens = tokenize(inputSinglish);
 
   let best: PhraseMatchResult | null = null;
 
-  for (const entry of OFFLINE_PHRASEBOOK) {
-    const candidates = [
-      entry.sinhala,
-      ...(entry.sinhalaAliases ?? []),
-      entry.singlish
-    ];
-
-    for (const candidate of candidates) {
-      const normCand = normalizeLookupText(candidate);
-      if (!normCand) continue;
-
-      if (normInput === normCand || inputSinglish === normCand) {
-        return { entry, score: 1, exact: true };
+  for (const indexed of INDEXED_PHRASEBOOK) {
+    for (const cand of indexed.sinhalaCandidates) {
+      if (normInput === cand.norm) {
+        return { entry: indexed.entry, score: 1, exact: true };
       }
 
-      const candTokens = tokenize(normCand);
-      let score = tokenOverlapScore(inputTokens, candTokens);
-
-      // Substring containment boost for short clear phrases inside longer speech
-      if (
-        normCand.length >= 4 &&
-        (normInput.includes(normCand) || normCand.includes(normInput))
-      ) {
-        const lenRatio =
-          Math.min(normInput.length, normCand.length) /
-          Math.max(normInput.length, normCand.length);
-        score = Math.max(score, 0.55 + lenRatio * 0.4);
-      }
-
+      const score = scoreIndexedCandidate(normInput, inputTokens, cand);
       if (score >= 0.68 && (!best || score > best.score)) {
-        best = { entry, score, exact: false };
+        best = { entry: indexed.entry, score, exact: false };
+      }
+    }
+
+    if (indexed.singlishCandidate) {
+      const cand = indexed.singlishCandidate;
+      if (normInput === cand.norm || (inputSinglish && inputSinglish === cand.norm)) {
+        return { entry: indexed.entry, score: 1, exact: true };
+      }
+
+      const singlishQuery = inputSinglish || normInput;
+      const singlishQueryTokens = inputSinglish ? inputSinglishTokens : inputTokens;
+      const score = scoreIndexedCandidate(singlishQuery, singlishQueryTokens, cand);
+      if (score >= 0.68 && (!best || score > best.score)) {
+        best = { entry: indexed.entry, score, exact: false };
       }
     }
   }
@@ -739,30 +798,15 @@ export function matchEnglishPhrase(input: string): PhraseMatchResult | null {
 
   let best: PhraseMatchResult | null = null;
 
-  for (const entry of OFFLINE_PHRASEBOOK) {
-    const candidates = [entry.english, ...(entry.englishAliases ?? [])];
-    for (const candidate of candidates) {
-      const normCand = normalizeLookupText(candidate);
-      if (!normCand) continue;
-
-      if (normInput === normCand) {
-        return { entry, score: 1, exact: true };
+  for (const indexed of INDEXED_PHRASEBOOK) {
+    for (const cand of indexed.englishCandidates) {
+      if (normInput === cand.norm) {
+        return { entry: indexed.entry, score: 1, exact: true };
       }
 
-      const candTokens = tokenize(normCand);
-      let score = tokenOverlapScore(inputTokens, candTokens);
-      if (
-        normCand.length >= 4 &&
-        (normInput.includes(normCand) || normCand.includes(normInput))
-      ) {
-        const lenRatio =
-          Math.min(normInput.length, normCand.length) /
-          Math.max(normInput.length, normCand.length);
-        score = Math.max(score, 0.55 + lenRatio * 0.4);
-      }
-
+      const score = scoreIndexedCandidate(normInput, inputTokens, cand);
       if (score >= 0.6 && (!best || score > best.score)) {
-        best = { entry, score, exact: false };
+        best = { entry: indexed.entry, score, exact: false };
       }
     }
   }
@@ -781,9 +825,8 @@ export function extractGlossaryHints(input: string): {
   const seenEnglish = new Set<string>();
   const categoryCounts = new Map<PhraseCategory, number>();
 
-  for (const term of OFFLINE_GLOSSARY) {
-    const normTerm = normalizeLookupText(term.sinhala);
-    if (tokens.has(normTerm) || (normTerm.length >= 4 && norm.includes(normTerm))) {
+  for (const { term, normSinhala } of INDEXED_GLOSSARY) {
+    if (tokens.has(normSinhala) || (normSinhala.length >= 4 && norm.includes(normSinhala))) {
       if (!seenEnglish.has(term.english)) {
         seenEnglish.add(term.english);
         found.push(term);

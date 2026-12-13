@@ -138,8 +138,13 @@ export class OfflineTranslationPipeline {
             singlishText: singlish
           };
         }
-      } catch {
-        // Gracefully fall through to Layer 1 rules/phrasebook
+      } catch (err) {
+        console.warn(
+          `[OfflineTranslationPipeline] Layer-2 translateSiToEn failed, falling back to Layer-1 rules: ${
+            err instanceof Error ? err.message : String(err)
+          }`,
+          err
+        );
       }
     }
 
@@ -242,8 +247,13 @@ export class OfflineTranslationPipeline {
             translationEngine: "offline-model"
           };
         }
-      } catch {
-        // Fall through to Layer 1 phrasebook
+      } catch (err) {
+        console.warn(
+          `[OfflineTranslationPipeline] Layer-2 translateEnToSi failed, falling back to Layer-1 phrasebook: ${
+            err instanceof Error ? err.message : String(err)
+          }`,
+          err
+        );
       }
     }
 

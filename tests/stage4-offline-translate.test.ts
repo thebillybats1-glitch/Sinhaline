@@ -142,18 +142,28 @@ describe("Rule-based Sinhala -> Singlish transliteration", () => {
     expect(containsSinhalaScript("මේක කීයද?")).toBe(true);
     expect(containsSinhalaScript("Hello 123")).toBe(false);
 
-    expect(transliterateSinhalaToSinglish("මේක කීයද?")).toBe("meka keeyada?");
+    expect(transliterateSinhalaToSinglish("මේක කීයද?")).toBe("meeka keeyada?");
     expect(transliterateSinhalaToSinglish("හරි, යමු.")).toBe("hari, yamu.");
     expect(transliterateSinhalaToSinglish("සිංහල")).toBe("sinhala");
     expect(transliterateSinhalaToSinglish("හොඳයි")).toBe("hondayi");
     expect(transliterateSinhalaToSinglish("කොළඹ")).toBe("kolamba");
     expect(transliterateSinhalaToSinglish("ප්‍රධාන")).toBe("pradhaana");
-    expect(transliterateSinhalaToSinglish("මීටරේට යන්න")).toBe("meetareta yanna");
+    expect(transliterateSinhalaToSinglish("මීටරේට යන්න")).toBe("meetareeta yanna");
+  });
+
+  it("maps long vowel signs (ේ, ෝ) and rephaya (ර + ් + ZWJ + consonant) accurately", () => {
+    expect(transliterateSinhalaToSinglish("තේ")).toBe("thee");
+    expect(transliterateSinhalaToSinglish("කෝපි")).toBe("koopi");
+    expect(transliterateSinhalaToSinglish("රෝහල")).toBe("roohala");
+    expect(transliterateSinhalaToSinglish("කර\u0DCA\u200Dම")).toBe("karma");
+    expect(transliterateSinhalaToSinglish("ධර\u0DCA\u200Dමය")).toBe("dharmaya");
+    expect(transliterateSinhalaToSinglish("කාර\u0DCA\u200Dයාලය")).toBe("kaaryaalaya");
+    expect(transliterateSinhalaToSinglish("සූර\u0DCA\u200Dය")).toBe("soorya");
   });
 
   it("preserves English loanwords and digits inside Singlish sentences", () => {
     expect(transliterateSinhalaToSinglish("මේ bus එක 500 ක් වෙනවද?")).toBe(
-      "me bus eka 500 k wenawada?"
+      "mee bus eka 500 k wenawada?"
     );
   });
 });
@@ -170,6 +180,17 @@ describe("Offline Sri Lanka phrasebook & glossary", () => {
 
     const spice = matchSinhalaPhrase("මිරිස් අඩුවෙන්");
     expect(spice?.entry.category).toBe("cafe");
+  });
+
+  it("matches fuzzy Singlish token input against phrasebook Singlish entries", () => {
+    const fuzzyStop = matchSinhalaPhrase("methanin nawaththanna karunaakaralaa");
+    expect(fuzzyStop).not.toBeNull();
+    expect(fuzzyStop?.exact).toBe(false);
+    expect(fuzzyStop?.entry.id).toBe("tt_stop_here");
+
+    const fuzzyWater = matchSinhalaPhrase("wathura bothalayak denna");
+    expect(fuzzyWater).not.toBeNull();
+    expect(fuzzyWater?.entry.id).toBe("cafe_water");
   });
 
   it("matches bi-directional English phrases for offline replies", () => {

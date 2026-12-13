@@ -3,11 +3,13 @@ import { AnthropicLlmClient } from "../lib/llm/anthropic-llm.js";
 import { GeminiLlmClient } from "../lib/llm/gemini-llm.js";
 import { buildTranslateAndSuggestPrompts } from "../lib/llm/prompts.js";
 import {
+  extractJsonPayload,
   resolveLlmClient,
   stripJsonCodeFences,
   toSinhala,
   translateAndSuggest
 } from "../lib/llm/service.js";
+import { GeminiFlashAudioAdapter } from "../lib/stt/gemini.js";
 import { LlmError } from "../lib/llm/types.js";
 
 describe("LLM prompt builder & helpers", () => {
@@ -40,8 +42,18 @@ describe("LLM prompt builder & helpers", () => {
     expect(systemPrompt).toContain("[EN]");
   });
 
-  it("strips markdown JSON code fences cleanly", () => {
+  it("strips markdown JSON code fences cleanly and extracts JSON surrounded by prose", () => {
     expect(stripJsonCodeFences("```json\n{\"a\":1}\n```")).toBe("{\"a\":1}");
+    expect(
+      extractJsonPayload(
+        "Sure! Here is the translation:\n```json\n{\"englishText\":\"Hello\"}\n```\nHope that helps."
+      )
+    ).toBe('{"englishText":"Hello"}');
+    expect(
+      extractJsonPayload(
+        'Here is your JSON: {"englishText":"Hi {friend}","nested":{"ok":true}} Let me know!'
+      )
+    ).toBe('{"englishText":"Hi {friend}","nested":{"ok":true}}');
   });
 });
 
@@ -165,6 +177,77 @@ describe("GeminiLlmClient and AnthropicLlmClient", () => {
     const raw = await client.generateJson("sys", "user");
     expect(usedKeys).toEqual(["AQ.k1", "AQ.k2"]);
     expect(raw).toBe('{"sinhalaText":"හරි","singlishText":"hari","register":"casual"}');
+  });
+
+  it("does not redundantly retry a single Gemini key on AUTH_ERROR and applies exponential backoff on RATE_LIMIT", async () => {
+    // 1. Single-key AUTH_ERROR on GeminiLlmClient: should fail immediately after 1 call
+    const authFetch = vi.fn(async () => new Response("Invalid API key", { status: 401 }));
+    const llmSingle = new GeminiLlmClient({
+      apiKeys: ["AQ.only-key"],
+      retryDelayMs: 5,
+      fetchFn: authFetch
+    });
+    await expect(llmSingle.generateJson("sys", "user")).rejects.toMatchObject({
+      code: "AUTH_ERROR"
+    });
+    expect(authFetch).toHaveBeenCalledTimes(1);
+
+    // 2. Single-key AUTH_ERROR on GeminiFlashAudioAdapter: should fail immediately after 1 call
+    const sttAuthFetch = vi.fn(async () => new Response("Forbidden", { status: 403 }));
+    const sttSingle = new GeminiFlashAudioAdapter({
+      apiKeys: ["AQ.only-key"],
+      retryDelayMs: 5,
+      fetchFn: sttAuthFetch
+    });
+    await expect(
+      sttSingle.transcribe(new Uint8Array([1, 2, 3]), "audio/webm")
+    ).rejects.toMatchObject({
+      code: "AUTH_ERROR"
+    });
+    expect(sttAuthFetch).toHaveBeenCalledTimes(1);
+
+    // 3. Single-key RATE_LIMIT backoff on GeminiLlmClient and GeminiFlashAudioAdapter
+    const delays: number[] = [];
+    const realSetTimeout = globalThis.setTimeout;
+    const timeoutSpy = vi
+      .spyOn(globalThis, "setTimeout")
+      .mockImplementation(((fn: (...args: unknown[]) => void, ms?: number, ...args: unknown[]) => {
+        if (typeof ms === "number" && ms > 0) {
+          delays.push(ms);
+        }
+        return realSetTimeout(fn, 0, ...args);
+      }) as typeof setTimeout);
+
+    try {
+      const rateLimitLlmFetch = vi.fn(async () => new Response("Too many requests", { status: 429 }));
+      const rateLlm = new GeminiLlmClient({
+        apiKeys: ["AQ.only-key"],
+        retryDelayMs: 100,
+        fetchFn: rateLimitLlmFetch
+      });
+      await expect(rateLlm.generateJson("sys", "user")).rejects.toMatchObject({
+        code: "RATE_LIMIT"
+      });
+      expect(rateLimitLlmFetch).toHaveBeenCalledTimes(3);
+      expect(delays).toEqual([100, 200]);
+
+      delays.length = 0;
+      const rateLimitSttFetch = vi.fn(async () => new Response("Too many requests", { status: 429 }));
+      const rateStt = new GeminiFlashAudioAdapter({
+        apiKeys: ["AQ.only-key"],
+        retryDelayMs: 50,
+        fetchFn: rateLimitSttFetch
+      });
+      await expect(
+        rateStt.transcribe(new Uint8Array([1, 2, 3]), "audio/webm")
+      ).rejects.toMatchObject({
+        code: "RATE_LIMIT"
+      });
+      expect(rateLimitSttFetch).toHaveBeenCalledTimes(3);
+      expect(delays).toEqual([50, 100]);
+    } finally {
+      timeoutSpy.mockRestore();
+    }
   });
 
   it("parses Anthropic messages response", async () => {
