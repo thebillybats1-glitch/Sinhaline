@@ -18,7 +18,9 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
 import java.util.Locale
+import java.util.UUID
 import java.util.concurrent.Executors
+import lk.sinhaline.app.stt.SinhalineOfflineSttPlugin
 
 /**
  * Pluggable native runtime interface for Layer 2 offline translation models.
@@ -100,10 +102,12 @@ class SinhalineOfflineTranslatePlugin : Plugin() {
             try {
                 val modelsDir = getModelsDir()
                 val manifestFile = getManifestFile()
-                val manifestJson = if (manifestFile.exists()) {
-                    manifestFile.readText(Charsets.UTF_8)
-                } else {
-                    ""
+                val manifestJson = synchronized(SinhalineOfflineSttPlugin.MANIFEST_LOCK) {
+                    if (manifestFile.exists()) {
+                        manifestFile.readText(Charsets.UTF_8)
+                    } else {
+                        ""
+                    }
                 }
 
                 val installedFiles = JSArray()
@@ -156,15 +160,22 @@ class SinhalineOfflineTranslatePlugin : Plugin() {
 
         ioExecutor.execute {
             try {
-                val manifestFile = getManifestFile()
-                val tmpFile = File(getModelsDir(), "$MANIFEST_FILENAME.tmp")
-                tmpFile.writeText(manifestJson, Charsets.UTF_8)
-                if (manifestFile.exists()) {
-                    manifestFile.delete()
-                }
-                if (!tmpFile.renameTo(manifestFile)) {
-                    manifestFile.writeText(manifestJson, Charsets.UTF_8)
-                    tmpFile.delete()
+                synchronized(SinhalineOfflineSttPlugin.MANIFEST_LOCK) {
+                    val manifestFile = getManifestFile()
+                    val tmpFile = File(getModelsDir(), "$MANIFEST_FILENAME.${UUID.randomUUID()}.tmp")
+                    try {
+                        tmpFile.writeText(manifestJson, Charsets.UTF_8)
+                        if (manifestFile.exists()) {
+                            manifestFile.delete()
+                        }
+                        if (!tmpFile.renameTo(manifestFile)) {
+                            manifestFile.writeText(manifestJson, Charsets.UTF_8)
+                        }
+                    } finally {
+                        if (tmpFile.exists()) {
+                            tmpFile.delete()
+                        }
+                    }
                 }
                 val ret = JSObject()
                 ret.put("ok", true)
@@ -384,6 +395,15 @@ class SinhalineOfflineTranslatePlugin : Plugin() {
 
             try {
                 val startedAt = System.currentTimeMillis()
+                if (loadedFilename == filename && loadedRuntime == runtime) {
+                    val ret = JSObject()
+                    ret.put("loaded", true)
+                    ret.put("modelId", modelId ?: loadedModelId)
+                    ret.put("filename", filename)
+                    ret.put("loadTimeMs", 0)
+                    call.resolve(ret)
+                    return@execute
+                }
                 unloadLocked()
                 if (!backend.load(modelFile.absolutePath)) {
                     call.reject("Native runtime '$runtime' failed to load $filename")

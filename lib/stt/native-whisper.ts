@@ -77,6 +77,7 @@ export class NativeWhisperAdapter implements SpeechToText {
   private readonly plugin: SinhalineOfflineSttPlugin;
   private readonly threads?: number;
   private readonly defaultLanguage: string;
+  private loadPromise: Promise<void> | null = null;
 
   constructor(config: NativeWhisperAdapterConfig = {}) {
     this.plugin = config.plugin ?? SinhalineOfflineStt;
@@ -144,6 +145,19 @@ export class NativeWhisperAdapter implements SpeechToText {
   }
 
   async ensureModelLoaded(): Promise<void> {
+    if (this.loadPromise) {
+      return this.loadPromise;
+    }
+    const task = this.ensureModelLoadedInternal().finally(() => {
+      if (this.loadPromise === task) {
+        this.loadPromise = null;
+      }
+    });
+    this.loadPromise = task;
+    return task;
+  }
+
+  private async ensureModelLoadedInternal(): Promise<void> {
     const overview = await this.getOverview();
     if (!overview.supported) {
       throw new SttError(
@@ -207,10 +221,7 @@ export class NativeWhisperAdapter implements SpeechToText {
     try {
       await this.ensureModelLoaded();
       const audioBase64 = uint8ArrayToBase64(audio);
-      const language =
-        opts?.languageHint === "si-en-live" || opts?.languageHint === "si-en"
-          ? this.defaultLanguage
-          : this.defaultLanguage;
+      const language = this.defaultLanguage;
 
       const res = await this.plugin.transcribeWav({
         audioBase64,

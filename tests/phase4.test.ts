@@ -148,4 +148,29 @@ describe("Phase 4 haptics & PWA configuration", () => {
     expect(rewriteSource).toContain("manifest\\.webmanifest");
     expect(rewriteSource).toContain("api/");
   });
+
+  it("hardens ConversationScreen and SettingsScreen lifecycle & state updates", async () => {
+    const conversationSrc = await readFile(
+      path.resolve("src/components/ConversationScreen.tsx"),
+      "utf8"
+    );
+    expect(conversationSrc).toContain("startingRecordingRef");
+    expect(conversationSrc).toContain("mountedRef");
+    expect(conversationSrc).toContain("rec.cancel()");
+    expect(conversationSrc).toContain("finishHoldRef.current()");
+    expect(conversationSrc).toContain("result.blob.size >= 200");
+    expect(conversationSrc).toContain("await onSubmitTypedSinhala(cleaned)");
+
+    const settingsSrc = await readFile(
+      path.resolve("src/components/SettingsScreen.tsx"),
+      "utf8"
+    );
+    expect(settingsSrc).toContain("mountedRef");
+    expect(settingsSrc).toContain("onPromptInstall().catch(() => {})");
+    expect(settingsSrc).toContain("sttModelBusy");
+    expect(settingsSrc).toContain("translateModelBusy");
+    expect(settingsSrc).toContain("translateOverview.backendNote");
+    expect(settingsSrc).toContain("offlineTranslateManager.deleteTranslateModel");
+    expect(settingsSrc).toContain("onUpdateSettings((prev) => ({ ...prev, ...patch }))");
+  });
 });

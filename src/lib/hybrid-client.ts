@@ -156,7 +156,15 @@ export async function ensureWav16kBytes(
 
   const ctx = new AudioCtx();
   try {
-    const decoded = await ctx.decodeAudioData(rawBuffer.slice(0));
+    let decoded: AudioBuffer;
+    try {
+      decoded = await ctx.decodeAudioData(rawBuffer.slice(0));
+    } catch (err) {
+      const detail = err instanceof Error ? err.message : String(err);
+      throw new OfflineUnavailableError(
+        `Could not decode recorded audio (${cleanMime || "unknown format"}) for offline Whisper: ${detail}`
+      );
+    }
     const mono = mixToMono(decoded);
     const wavBuf = encodeWav16kMono(mono, decoded.sampleRate);
     return { bytes: new Uint8Array(wavBuf), mimeType: "audio/wav" };
@@ -208,9 +216,13 @@ export async function transcribeHybrid(
       : params.preferredPttEngine || undefined;
 
   const runOffline = async (
-    fallbackFrom?: string
+    fallbackFrom?: string,
+    opts?: { skipReadyCheck?: boolean }
   ): Promise<TranscribeResponse> => {
-    if (!offlineProvider || !(await isOfflineSttReady(offlineProvider))) {
+    if (
+      !offlineProvider ||
+      (!opts?.skipReadyCheck && !(await isOfflineSttReady(offlineProvider)))
+    ) {
       throw new OfflineUnavailableError(
         "Offline speech recognition model is not loaded yet. Reconnect to use online speech or load the Whisper model in Settings."
       );
@@ -248,7 +260,9 @@ export async function transcribeHybrid(
       isNetworkUnreachableError(err) &&
       (await isOfflineSttReady(offlineProvider))
     ) {
-      return runOffline(onlineEngine ?? "sinhaspeech-http");
+      return runOffline(onlineEngine ?? "sinhaspeech-http", {
+        skipReadyCheck: true
+      });
     }
     throw err;
   }
@@ -279,8 +293,13 @@ export async function translateAndSuggestHybrid(
       ? params.offlineTranslateProvider
       : registeredOfflineTranslate;
 
-  const runOffline = async (): Promise<HybridTranslateResult> => {
-    if (!offlineProvider || !(await isOfflineTranslateReady(offlineProvider))) {
+  const runOffline = async (opts?: {
+    skipReadyCheck?: boolean;
+  }): Promise<HybridTranslateResult> => {
+    if (
+      !offlineProvider ||
+      (!opts?.skipReadyCheck && !(await isOfflineTranslateReady(offlineProvider)))
+    ) {
       throw new OfflineUnavailableError(
         "Offline translator is not available yet. Reconnect to translate Sinhala to English."
       );
@@ -310,7 +329,7 @@ export async function translateAndSuggestHybrid(
       isNetworkUnreachableError(err) &&
       (await isOfflineTranslateReady(offlineProvider))
     ) {
-      return runOffline();
+      return runOffline({ skipReadyCheck: true });
     }
     throw err;
   }
@@ -342,8 +361,13 @@ export async function toSinhalaHybrid(
       ? params.offlineTranslateProvider
       : registeredOfflineTranslate;
 
-  const runOffline = async (): Promise<ToSinhalaResponse> => {
-    if (!offlineProvider || !(await isOfflineTranslateReady(offlineProvider))) {
+  const runOffline = async (opts?: {
+    skipReadyCheck?: boolean;
+  }): Promise<ToSinhalaResponse> => {
+    if (
+      !offlineProvider ||
+      (!opts?.skipReadyCheck && !(await isOfflineTranslateReady(offlineProvider)))
+    ) {
       throw new OfflineUnavailableError(
         "Offline reply translation is not available yet. Use a starter card or reconnect."
       );
@@ -375,7 +399,18 @@ export async function toSinhalaHybrid(
       isNetworkUnreachableError(err) &&
       (await isOfflineTranslateReady(offlineProvider))
     ) {
-      return runOffline();
+      try {
+        return await runOffline({ skipReadyCheck: true });
+      } catch (offlineErr) {
+        if (offlineErr instanceof OfflineUnavailableError) {
+          throw offlineErr;
+        }
+        const offlineMsg =
+          offlineErr instanceof Error ? offlineErr.message : String(offlineErr);
+        throw new OfflineUnavailableError(
+          `Online translation failed (network unreachable) and offline fallback could not translate this phrase: ${offlineMsg}`
+        );
+      }
     }
     throw err;
   }

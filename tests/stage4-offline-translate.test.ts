@@ -359,6 +359,15 @@ describe("Two-layer OfflineTranslationPipeline & pluggable local model swap", ()
     );
     expect(mainActivity).toContain("SinhalineOfflineSttPlugin.class");
     expect(mainActivity).toContain("SinhalineOfflineTranslatePlugin.class");
+
+    const translatePlugin = fs.readFileSync(pluginPath, "utf8");
+    expect(translatePlugin).toContain("synchronized(SinhalineOfflineSttPlugin.MANIFEST_LOCK)");
+    expect(translatePlugin).toContain("UUID.randomUUID()");
+    expect(translatePlugin).toContain("loadedFilename == filename && loadedRuntime == runtime");
+
+    const appGradle = fs.readFileSync(path.resolve("android/app/build.gradle"), "utf8");
+    expect(appGradle).toContain("JavaVersion.VERSION_21");
+    expect(appGradle).toContain("jvmTarget = '21'");
   });
 });
 

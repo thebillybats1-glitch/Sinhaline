@@ -36,11 +36,18 @@ export function getClientIp(req: IncomingMessage): string {
 export class RateLimiter {
   private readonly maxRequests: number;
   private readonly windowMs: number;
+  private readonly cleanupIntervalMs: number;
   private readonly buckets = new Map<string, number[]>();
+  private lastCleanupMs = Number.NEGATIVE_INFINITY;
 
-  constructor(maxRequests = 60, windowMs = 60_000) {
+  constructor(maxRequests = 60, windowMs = 60_000, cleanupIntervalMs = windowMs) {
     this.maxRequests = maxRequests;
     this.windowMs = windowMs;
+    this.cleanupIntervalMs = cleanupIntervalMs;
+  }
+
+  get size(): number {
+    return this.buckets.size;
   }
 
   check(key: string, nowMs = Date.now()): { allowed: boolean; retryAfterSec: number } {
@@ -57,8 +64,13 @@ export class RateLimiter {
     prev.push(nowMs);
     this.buckets.set(key, prev);
 
-    // Opportunistic cleanup to keep memory bounded in long-lived dev processes
-    if (this.buckets.size > 500) {
+    // Opportunistic cleanup to keep memory bounded in long-lived dev processes,
+    // throttled by cleanupIntervalMs so high-cardinality traffic avoids O(N) scans per call.
+    if (
+      this.buckets.size > 500 &&
+      nowMs - this.lastCleanupMs >= this.cleanupIntervalMs
+    ) {
+      this.lastCleanupMs = nowMs;
       for (const [bucketKey, timestamps] of this.buckets.entries()) {
         if (timestamps.every((ts) => ts <= cutoff)) {
           this.buckets.delete(bucketKey);

@@ -19,6 +19,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
 import java.util.Locale
+import java.util.UUID
 import java.util.concurrent.Executors
 
 /**
@@ -78,10 +79,12 @@ class SinhalineOfflineSttPlugin : Plugin() {
             try {
                 val modelsDir = getModelsDir()
                 val manifestFile = getManifestFile()
-                val manifestJson = if (manifestFile.exists()) {
-                    manifestFile.readText(Charsets.UTF_8)
-                } else {
-                    ""
+                val manifestJson = synchronized(MANIFEST_LOCK) {
+                    if (manifestFile.exists()) {
+                        manifestFile.readText(Charsets.UTF_8)
+                    } else {
+                        ""
+                    }
                 }
 
                 val installedFiles = JSArray()
@@ -123,15 +126,22 @@ class SinhalineOfflineSttPlugin : Plugin() {
 
         ioExecutor.execute {
             try {
-                val manifestFile = getManifestFile()
-                val tmpFile = File(getModelsDir(), "$MANIFEST_FILENAME.tmp")
-                tmpFile.writeText(manifestJson, Charsets.UTF_8)
-                if (manifestFile.exists()) {
-                    manifestFile.delete()
-                }
-                if (!tmpFile.renameTo(manifestFile)) {
-                    manifestFile.writeText(manifestJson, Charsets.UTF_8)
-                    tmpFile.delete()
+                synchronized(MANIFEST_LOCK) {
+                    val manifestFile = getManifestFile()
+                    val tmpFile = File(getModelsDir(), "$MANIFEST_FILENAME.${UUID.randomUUID()}.tmp")
+                    try {
+                        tmpFile.writeText(manifestJson, Charsets.UTF_8)
+                        if (manifestFile.exists()) {
+                            manifestFile.delete()
+                        }
+                        if (!tmpFile.renameTo(manifestFile)) {
+                            manifestFile.writeText(manifestJson, Charsets.UTF_8)
+                        }
+                    } finally {
+                        if (tmpFile.exists()) {
+                            tmpFile.delete()
+                        }
+                    }
                 }
                 val ret = JSObject()
                 ret.put("ok", true)
@@ -495,6 +505,7 @@ class SinhalineOfflineSttPlugin : Plugin() {
     }
 
     companion object {
+        internal val MANIFEST_LOCK = Any()
         private const val MODELS_SUBDIR = "models"
         private const val MANIFEST_FILENAME = "manifest.json"
         private val SAFE_FILENAME_REGEX = Regex("^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$")

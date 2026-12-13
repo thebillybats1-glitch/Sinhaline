@@ -10,6 +10,10 @@ import {
   isAllowedCorsOrigin
 } from "../lib/api/handlers.js";
 import { RateLimiter } from "../lib/api/security.js";
+import {
+  ToSinhalaRequestSchema,
+  TranslateAndSuggestRequestSchema
+} from "../shared/schemas.js";
 
 function createMockReq(opts: {
   method: string;
@@ -424,5 +428,111 @@ describe("API handlers", () => {
 
     expect(res.res.statusCode).toBe(413);
     expect(String(res.json().error)).toContain("exceeds");
+  });
+
+  it("avoids double Zod parsing between API handlers and LLM service", async () => {
+    const translateParseSpy = vi.spyOn(TranslateAndSuggestRequestSchema, "parse");
+    const toSiParseSpy = vi.spyOn(ToSinhalaRequestSchema, "parse");
+    const mockFetch = vi.fn(async (input: RequestInfo | URL) => {
+      const bodyStr =
+        typeof input === "string" ? input : input.toString();
+      void bodyStr;
+      return new Response(
+        JSON.stringify({
+          candidates: [
+            {
+              content: {
+                parts: [
+                  {
+                    text: JSON.stringify({
+                      englishText: "Okay",
+                      isUncertain: false,
+                      suggestedReplies: [
+                        { english: "Yes", sinhala: "ඔව්", singlish: "ow", tone: "short" },
+                        { english: "Thanks", sinhala: "ස්තූතියි", singlish: "sthuthiyi", tone: "polite" }
+                      ]
+                    })
+                  }
+                ]
+              }
+            }
+          ]
+        }),
+        { status: 200 }
+      );
+    });
+
+    try {
+      const req1 = createMockReq({
+        method: "POST",
+        url: "/api/translate-and-suggest",
+        body: { sinhalaText: "හරි", history: [] }
+      });
+      const res1 = createMockRes();
+      await handleTranslateAndSuggest(req1, res1.res, {
+        env: { GEMINI_API_KEY: "AQ.k1" },
+        fetchFn: mockFetch,
+        rateLimiter: new RateLimiter(60, 60_000)
+      });
+      expect(res1.res.statusCode).toBe(200);
+      expect(translateParseSpy).not.toHaveBeenCalled();
+
+      const toSiFetch = vi.fn(async () =>
+        new Response(
+          JSON.stringify({
+            candidates: [
+              {
+                content: {
+                  parts: [
+                    {
+                      text: JSON.stringify({
+                        sinhalaText: "හරි",
+                        singlishText: "hari",
+                        register: "polite"
+                      })
+                    }
+                  ]
+                }
+              }
+            ]
+          }),
+          { status: 200 }
+        )
+      );
+      const req2 = createMockReq({
+        method: "POST",
+        url: "/api/to-sinhala",
+        body: { englishText: "Okay", register: "polite", history: [] }
+      });
+      const res2 = createMockRes();
+      await handleToSinhala(req2, res2.res, {
+        env: { GEMINI_API_KEY: "AQ.k1" },
+        fetchFn: toSiFetch,
+        rateLimiter: new RateLimiter(60, 60_000)
+      });
+      expect(res2.res.statusCode).toBe(200);
+      expect(toSiParseSpy).not.toHaveBeenCalled();
+    } finally {
+      translateParseSpy.mockRestore();
+      toSiParseSpy.mockRestore();
+    }
+  });
+
+  it("throttles RateLimiter stale-bucket eviction when buckets exceed 500", () => {
+    const limiter = new RateLimiter(10, 1_000, 5_000);
+    // Insert 501 distinct keys at t=1000 (triggers initial cleanup at t=1000, nothing stale yet)
+    for (let i = 0; i < 501; i++) {
+      limiter.check(`ip-${i}`, 1_000);
+    }
+    expect(limiter.size).toBe(501);
+
+    // At t=3000 (> windowMs=1000 so earlier buckets are stale, but < cleanupIntervalMs=5000),
+    // eviction is throttled and does not scan yet
+    limiter.check("ip-fresh-1", 3_000);
+    expect(limiter.size).toBe(502);
+
+    // At t=6000 (nowMs - lastCleanupMs >= 5000), stale buckets are evicted
+    limiter.check("ip-fresh-2", 6_000);
+    expect(limiter.size).toBe(1);
   });
 });

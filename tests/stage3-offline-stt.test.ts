@@ -215,6 +215,34 @@ describe("NativeWhisperAdapter & OfflineSttModelManager", () => {
     expect(plugin.loadModel).toHaveBeenCalledTimes(1);
   });
 
+  it("deduplicates concurrent ensureModelLoaded() calls via an in-flight loadPromise", async () => {
+    const { plugin } = createMockOfflinePlugin();
+    let resolveLoad!: (val: { loaded: boolean; modelId: string; filename: string; loadTimeMs: number }) => void;
+    plugin.loadModel = vi.fn(
+      () =>
+        new Promise<{ loaded: boolean; modelId: string; filename: string; loadTimeMs: number }>((resolve) => {
+          resolveLoad = resolve;
+        })
+    );
+
+    const adapter = new NativeWhisperAdapter({ plugin });
+    const p1 = adapter.ensureModelLoaded();
+    const p2 = adapter.ensureModelLoaded();
+
+    await vi.waitFor(() => {
+      expect(plugin.loadModel).toHaveBeenCalledTimes(1);
+    });
+
+    resolveLoad({
+      loaded: true,
+      modelId: DEFAULT_SINHASPEECH_STT_MODEL.id,
+      filename: DEFAULT_SINHASPEECH_STT_MODEL.filename,
+      loadTimeMs: 200
+    });
+    await Promise.all([p1, p2]);
+    expect(plugin.loadModel).toHaveBeenCalledTimes(1);
+  });
+
   it("rejects non-WAV MIME types and empty audio with typed SttError", async () => {
     const { plugin } = createMockOfflinePlugin();
     const adapter = new NativeWhisperAdapter({ plugin });
@@ -282,5 +310,13 @@ describe("NativeWhisperAdapter & OfflineSttModelManager", () => {
     for (const rel of requiredNativeFiles) {
       expect(fs.existsSync(path.resolve(rel)), `Missing native file ${rel}`).toBe(true);
     }
+
+    const sttPluginSrc = fs.readFileSync(
+      path.resolve("android/app/src/main/java/lk/sinhaline/app/stt/SinhalineOfflineSttPlugin.kt"),
+      "utf8"
+    );
+    expect(sttPluginSrc).toContain("internal val MANIFEST_LOCK = Any()");
+    expect(sttPluginSrc).toContain("synchronized(MANIFEST_LOCK)");
+    expect(sttPluginSrc).toContain("UUID.randomUUID()");
   });
 });

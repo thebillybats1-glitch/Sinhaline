@@ -51,6 +51,12 @@ type SttOutcome =
 interface QueuedTurn {
   id: string;
   sttResultPromise: Promise<SttOutcome>;
+  cancelStt: () => void;
+}
+
+interface QueuedSttStart {
+  start: () => void;
+  cancel: () => void;
 }
 
 /**
@@ -98,10 +104,11 @@ export class LiveTurnQueue {
   private readonly makeTurnId: () => string;
   private readonly isAuthError: (err: unknown) => boolean;
 
-  private sttStartQueue: Array<() => void> = [];
+  private sttStartQueue: QueuedSttStart[] = [];
   private activeSttCount = 0;
   private translateQueue: QueuedTurn[] = [];
   private activeTurnId: string | null = null;
+  private activeTurnCancel: (() => void) | null = null;
   private translating = false;
   private disposed = false;
 
@@ -119,7 +126,7 @@ export class LiveTurnQueue {
   }
 
   getPendingCount(): number {
-    return this.translateQueue.length + (this.translating ? 1 : 0);
+    return this.translateQueue.length + (this.activeTurnId !== null ? 1 : 0);
   }
 
   /**
@@ -129,8 +136,12 @@ export class LiveTurnQueue {
   enqueue(segment: LiveAudioSegment): boolean {
     if (this.disposed) return false;
     if (this.getPendingCount() >= this.maxPending) {
-      this.callbacks.onNonFatalError?.(
-        "Still catching up on earlier speech — brief segment skipped."
+      this.safeCallback(
+        () =>
+          this.callbacks.onNonFatalError?.(
+            "Still catching up on earlier speech — brief segment skipped."
+          ),
+        "onNonFatalError"
       );
       return false;
     }
@@ -138,17 +149,25 @@ export class LiveTurnQueue {
     const id = this.makeTurnId();
     this.callbacks.createPlaceholderTurn({ id, audioMs: segment.durationMs });
 
+    let settled = false;
     let resolveStt!: (res: SttOutcome) => void;
     const sttResultPromise = new Promise<SttOutcome>((resolve) => {
-      resolveStt = resolve;
+      resolveStt = (res) => {
+        if (settled) return;
+        settled = true;
+        resolve(res);
+      };
     });
+    const cancelStt = () => {
+      resolveStt({ ok: false, err: new Error("Live Listen cancelled") });
+    };
 
-    this.translateQueue.push({ id, sttResultPromise });
+    this.translateQueue.push({ id, sttResultPromise, cancelStt });
     this.emitPendingCount();
 
     const startStt = () => {
       if (this.disposed) {
-        resolveStt({ ok: false, err: new Error("Live Listen cancelled") });
+        cancelStt();
         return;
       }
       this.activeSttCount++;
@@ -169,7 +188,7 @@ export class LiveTurnQueue {
     if (this.activeSttCount < this.maxConcurrentStt) {
       startStt();
     } else {
-      this.sttStartQueue.push(startStt);
+      this.sttStartQueue.push({ start: startStt, cancel: cancelStt });
     }
 
     void this.pumpTranslateQueue();
@@ -184,16 +203,31 @@ export class LiveTurnQueue {
     if (this.disposed) return;
     this.disposed = true;
 
-    if (this.activeTurnId) {
-      this.callbacks.removeTurn(this.activeTurnId);
-      this.activeTurnId = null;
-    }
-    for (const item of this.translateQueue) {
-      this.callbacks.removeTurn(item.id);
-    }
+    const pendingStarts = this.sttStartQueue;
+    const pendingTurns = this.translateQueue;
+    const activeId = this.activeTurnId;
+    const activeCancel = this.activeTurnCancel;
+
     this.sttStartQueue = [];
     this.translateQueue = [];
+    this.activeTurnId = null;
+    this.activeTurnCancel = null;
     this.translating = false;
+
+    activeCancel?.();
+    for (const queued of pendingStarts) {
+      queued.cancel();
+    }
+    for (const item of pendingTurns) {
+      item.cancelStt();
+    }
+
+    if (activeId) {
+      this.safeCallback(() => this.callbacks.removeTurn(activeId), "removeTurn");
+    }
+    for (const item of pendingTurns) {
+      this.safeCallback(() => this.callbacks.removeTurn(item.id), "removeTurn");
+    }
     this.emitPendingCount();
   }
 
@@ -201,19 +235,19 @@ export class LiveTurnQueue {
     if (this.disposed) return;
     while (this.activeSttCount < this.maxConcurrentStt && this.sttStartQueue.length > 0) {
       const nextStart = this.sttStartQueue.shift();
-      nextStart?.();
+      nextStart?.start();
     }
   }
 
   private async pumpTranslateQueue(): Promise<void> {
     if (this.translating || this.disposed) return;
     this.translating = true;
-    this.emitPendingCount();
 
     try {
       while (!this.disposed && this.translateQueue.length > 0) {
         const current = this.translateQueue.shift()!;
         this.activeTurnId = current.id;
+        this.activeTurnCancel = current.cancelStt;
         const sttOutcome = await current.sttResultPromise;
 
         if (this.disposed) {
@@ -225,21 +259,29 @@ export class LiveTurnQueue {
           const message =
             err instanceof Error ? err.message : "Live transcription failed.";
           if (this.isAuthError(err)) {
-            this.callbacks.onAuthError?.(message);
+            this.safeCallback(() => this.callbacks.onAuthError?.(message), "onAuthError");
             this.dispose();
             return;
           }
-          this.callbacks.markTurnError(current.id, message);
-          this.callbacks.onNonFatalError?.(message);
+          this.safeCallback(
+            () => this.callbacks.markTurnError(current.id, message),
+            "markTurnError"
+          );
+          this.safeCallback(
+            () => this.callbacks.onNonFatalError?.(message),
+            "onNonFatalError"
+          );
           this.activeTurnId = null;
+          this.activeTurnCancel = null;
           this.emitPendingCount();
           continue;
         }
 
         const stt = sttOutcome.stt;
         if (isNoiseOnlyTranscript(stt.text)) {
-          this.callbacks.removeTurn(current.id);
+          this.safeCallback(() => this.callbacks.removeTurn(current.id), "removeTurn");
           this.activeTurnId = null;
+          this.activeTurnCancel = null;
           this.emitPendingCount();
           continue;
         }
@@ -248,7 +290,10 @@ export class LiveTurnQueue {
           ...stt,
           text: stt.text.trim()
         };
-        this.callbacks.updateTurnTranscribed(current.id, cleanedStt);
+        this.safeCallback(
+          () => this.callbacks.updateTurnTranscribed(current.id, cleanedStt),
+          "updateTurnTranscribed"
+        );
 
         try {
           const history = this.callbacks.getHistory(current.id);
@@ -260,31 +305,56 @@ export class LiveTurnQueue {
           });
 
           if (this.disposed) return;
-          this.callbacks.updateTurnTranslated(current.id, translated);
+          this.safeCallback(
+            () => this.callbacks.updateTurnTranslated(current.id, translated),
+            "updateTurnTranslated"
+          );
         } catch (err) {
           if (this.disposed) return;
           const message =
             err instanceof Error ? err.message : "Live translation failed.";
           if (this.isAuthError(err)) {
-            this.callbacks.onAuthError?.(message);
+            this.safeCallback(() => this.callbacks.onAuthError?.(message), "onAuthError");
             this.dispose();
             return;
           }
-          this.callbacks.markTurnError(current.id, message);
-          this.callbacks.onNonFatalError?.(message);
+          this.safeCallback(
+            () => this.callbacks.markTurnError(current.id, message),
+            "markTurnError"
+          );
+          this.safeCallback(
+            () => this.callbacks.onNonFatalError?.(message),
+            "onNonFatalError"
+          );
         }
 
         this.activeTurnId = null;
+        this.activeTurnCancel = null;
         this.emitPendingCount();
       }
     } finally {
+      const hadActive = this.activeTurnId !== null;
       this.activeTurnId = null;
+      this.activeTurnCancel = null;
       this.translating = false;
-      this.emitPendingCount();
+      if (hadActive && !this.disposed) {
+        this.emitPendingCount();
+      }
+    }
+  }
+
+  private safeCallback(fn: () => void, label: string): void {
+    try {
+      fn();
+    } catch (err) {
+      console.warn(`[LiveTurnQueue] Callback "${label}" threw:`, err);
     }
   }
 
   private emitPendingCount(): void {
-    this.callbacks.onPendingCountChange?.(this.getPendingCount());
+    this.safeCallback(
+      () => this.callbacks.onPendingCountChange?.(this.getPendingCount()),
+      "onPendingCountChange"
+    );
   }
 }

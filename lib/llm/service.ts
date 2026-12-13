@@ -164,11 +164,10 @@ async function generateValidatedJson<T>(
   );
 }
 
-export async function translateAndSuggest(
+export async function translateAndSuggestValidated(
   client: LlmClient,
-  input: z.infer<typeof TranslateAndSuggestRequestSchema>
+  req: z.infer<typeof TranslateAndSuggestRequestSchema>
 ): Promise<TranslateAndSuggestResponse> {
-  const req = TranslateAndSuggestRequestSchema.parse(input);
   const { systemPrompt, userPrompt } = buildTranslateAndSuggestPrompts(req);
   return generateValidatedJson(
     client,
@@ -178,11 +177,18 @@ export async function translateAndSuggest(
   );
 }
 
-export async function toSinhala(
+export async function translateAndSuggest(
   client: LlmClient,
-  input: z.infer<typeof ToSinhalaRequestSchema>
+  input: z.infer<typeof TranslateAndSuggestRequestSchema>
+): Promise<TranslateAndSuggestResponse> {
+  const req = TranslateAndSuggestRequestSchema.parse(input);
+  return translateAndSuggestValidated(client, req);
+}
+
+export async function toSinhalaValidated(
+  client: LlmClient,
+  req: z.infer<typeof ToSinhalaRequestSchema>
 ): Promise<ToSinhalaResponse> {
-  const req = ToSinhalaRequestSchema.parse(input);
   const { systemPrompt, userPrompt } = buildToSinhalaPrompts(req);
   const result = await generateValidatedJson(
     client,
@@ -194,6 +200,14 @@ export async function toSinhala(
     ...result,
     register: req.register
   };
+}
+
+export async function toSinhala(
+  client: LlmClient,
+  input: z.infer<typeof ToSinhalaRequestSchema>
+): Promise<ToSinhalaResponse> {
+  const req = ToSinhalaRequestSchema.parse(input);
+  return toSinhalaValidated(client, req);
 }
 
 const FALLBACK_LLM_ERROR_CODES = new Set([

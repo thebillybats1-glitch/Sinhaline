@@ -396,4 +396,136 @@ describe("LiveTurnQueue pipelining and resilience", () => {
     expect(removed).toContain("n2");
     expect(transport.translateAndSuggest).not.toHaveBeenCalled();
   });
+
+  it("never emits a transient double-count when enqueuing a single segment", async () => {
+    const counts: number[] = [];
+    const transport: LiveListenTransport = {
+      transcribe: vi.fn(async () => ({
+        text: "හරි",
+        engine: "sinhaspeech-http",
+        latencyMs: 100
+      })),
+      translateAndSuggest: vi.fn(async () => ({
+        englishText: "Okay",
+        isUncertain: false,
+        suggestedReplies: [
+          { english: "Yes", sinhala: "ඔව්", singlish: "ow", tone: "short" as const },
+          { english: "Thanks", sinhala: "ස්තූතියි", singlish: "sthuthiyi", tone: "polite" as const }
+        ]
+      }))
+    };
+
+    const queue = new LiveTurnQueue(transport, {
+      getHistory: () => [],
+      getConversationNote: () => undefined,
+      createPlaceholderTurn: () => {},
+      updateTurnTranscribed: () => {},
+      updateTurnTranslated: () => {},
+      removeTurn: () => {},
+      markTurnError: () => {},
+      onPendingCountChange: (count) => counts.push(count)
+    });
+
+    expect(queue.enqueue(makeDummySegment())).toBe(true);
+    await vi.waitFor(() => {
+      expect(queue.getPendingCount()).toBe(0);
+    });
+
+    expect(counts).toEqual([1, 0]);
+  });
+
+  it("settles pending sttStartQueue and active sttResultPromises on dispose() without hanging", async () => {
+    const removed: string[] = [];
+    const counts: number[] = [];
+    const neverResolving = () => new Promise<TranscribeResponse>(() => {});
+
+    const transport: LiveListenTransport = {
+      transcribe: vi.fn(neverResolving),
+      translateAndSuggest: vi.fn()
+    };
+
+    let seq = 0;
+    const queue = new LiveTurnQueue(
+      transport,
+      {
+        getHistory: () => [],
+        getConversationNote: () => undefined,
+        createPlaceholderTurn: () => {},
+        updateTurnTranscribed: () => {},
+        updateTurnTranslated: () => {},
+        removeTurn: (id) => removed.push(id),
+        markTurnError: () => {},
+        onPendingCountChange: (count) => counts.push(count)
+      },
+      { maxPending: 4, maxConcurrentStt: 1, makeTurnId: () => `d${++seq}` }
+    );
+
+    expect(queue.enqueue(makeDummySegment())).toBe(true);
+    expect(queue.enqueue(makeDummySegment())).toBe(true);
+    expect(queue.enqueue(makeDummySegment())).toBe(true);
+    // Only 1 STT started immediately; 2 are waiting in sttStartQueue
+    expect(transport.transcribe).toHaveBeenCalledTimes(1);
+
+    queue.dispose();
+    // Allow microtasks to flush so pumpTranslateQueue unwinds
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(removed).toEqual(["d1", "d2", "d3"]);
+    expect(queue.getPendingCount()).toBe(0);
+    expect(counts[counts.length - 1]).toBe(0);
+    expect(queue.enqueue(makeDummySegment())).toBe(false);
+  });
+
+  it("catches throwing callbacks inside pumpTranslateQueue without unhandled rejections", async () => {
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const transport: LiveListenTransport = {
+        transcribe: vi
+          .fn()
+          .mockResolvedValueOnce({ text: "...", engine: "sinhaspeech-http", latencyMs: 50 })
+          .mockRejectedValueOnce(new Error("STT boom"))
+          .mockResolvedValueOnce({ text: "හරි", engine: "sinhaspeech-http", latencyMs: 50 }),
+        translateAndSuggest: vi.fn(async () => ({
+          englishText: "Okay",
+          isUncertain: false,
+          suggestedReplies: [
+            { english: "Yes", sinhala: "ඔව්", singlish: "ow", tone: "short" as const },
+            { english: "Thanks", sinhala: "ස්තූතියි", singlish: "sthuthiyi", tone: "polite" as const }
+          ]
+        }))
+      };
+
+      const queue = new LiveTurnQueue(transport, {
+        getHistory: () => [],
+        getConversationNote: () => undefined,
+        createPlaceholderTurn: () => {},
+        updateTurnTranscribed: () => {
+          throw new Error("transcribed callback boom");
+        },
+        updateTurnTranslated: () => {
+          throw new Error("translated callback boom");
+        },
+        removeTurn: () => {
+          throw new Error("remove callback boom");
+        },
+        markTurnError: () => {
+          throw new Error("error callback boom");
+        }
+      });
+
+      queue.enqueue(makeDummySegment());
+      queue.enqueue(makeDummySegment());
+      queue.enqueue(makeDummySegment());
+
+      await vi.waitFor(() => {
+        expect(queue.getPendingCount()).toBe(0);
+      });
+
+      expect(transport.translateAndSuggest).toHaveBeenCalledTimes(1);
+      expect(warnSpy).toHaveBeenCalled();
+    } finally {
+      warnSpy.mockRestore();
+    }
+  });
 });

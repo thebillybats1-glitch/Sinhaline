@@ -4,7 +4,12 @@ import {
   TranslateAndSuggestRequestSchema
 } from "../../shared/schemas.js";
 import type { HealthResponse, TranscribeResponse } from "../../shared/types.js";
-import { LlmError, resolveLlmClient, toSinhala, translateAndSuggest } from "../llm/index.js";
+import {
+  LlmError,
+  resolveLlmClient,
+  toSinhalaValidated,
+  translateAndSuggestValidated
+} from "../llm/index.js";
 import { SinhaSpeechHttpAdapter } from "../stt/sinhaspeech.js";
 import { resolveEngines } from "../stt/registry.js";
 import { SttError, type FetchLike, type LanguageHint, type SttErrorCode } from "../stt/types.js";
@@ -497,7 +502,7 @@ export async function handleTranslateAndSuggest(
   }
 
   try {
-    const out = await translateAndSuggest(llm, parsed.data);
+    const out = await translateAndSuggestValidated(llm, parsed.data);
     sendJson(res, 200, out);
   } catch (err) {
     handleLlmError(res, err);
@@ -546,7 +551,7 @@ export async function handleToSinhala(
   }
 
   try {
-    const out = await toSinhala(llm, parsed.data);
+    const out = await toSinhalaValidated(llm, parsed.data);
     sendJson(res, 200, out);
   } catch (err) {
     handleLlmError(res, err);

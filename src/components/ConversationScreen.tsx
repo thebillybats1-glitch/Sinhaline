@@ -117,6 +117,11 @@ export function ConversationScreen({
   const [micError, setMicError] = useState<string | null>(null);
 
   const recordingRef = useRef<ActiveRecording | null>(null);
+  const startingRecordingRef = useRef(false);
+  const mountedRef = useRef(true);
+  const finishHoldRef = useRef<(e?: React.PointerEvent<HTMLButtonElement>) => Promise<void>>(
+    async () => {}
+  );
   const pointerHeldRef = useRef(false);
   const activePointerIdRef = useRef<number | null>(null);
   const threadEndRef = useRef<HTMLDivElement | null>(null);
@@ -137,7 +142,11 @@ export function ConversationScreen({
   }, [isRecording]);
 
   useEffect(() => {
+    mountedRef.current = true;
     return () => {
+      mountedRef.current = false;
+      pointerHeldRef.current = false;
+      activePointerIdRef.current = null;
       recordingRef.current?.cancel();
       recordingRef.current = null;
     };
@@ -151,7 +160,8 @@ export function ConversationScreen({
       : liveGeminiAvailable || offlineSttAvailable;
 
   const beginHold = async (e: React.PointerEvent<HTMLButtonElement>) => {
-    if (busyLabel || isRecording || !canCaptureSpeech) return;
+    if (busyLabel || isRecording || startingRecordingRef.current || !canCaptureSpeech) return;
+    startingRecordingRef.current = true;
     onRecordStart?.();
     e.preventDefault();
     setMicError(null);
@@ -167,12 +177,17 @@ export function ConversationScreen({
     try {
       const rec = await startAudioRecording(() => {
         // Auto-stop reached at 60s
-        void finishHold();
+        void finishHoldRef.current();
       });
+      if (!mountedRef.current) {
+        rec.cancel();
+        return;
+      }
       if (!pointerHeldRef.current) {
         // User released while getUserMedia prompt was open
         const result = await rec.stop();
-        if (result.durationMs >= 350 && result.blob.size > 0) {
+        if (!mountedRef.current) return;
+        if (result.durationMs >= 350 && result.blob.size >= 200) {
           triggerHaptic("stop");
           await onRecordedAudio(result.blob, result.mimeType, result.durationMs);
         }
@@ -184,8 +199,11 @@ export function ConversationScreen({
     } catch (err) {
       pointerHeldRef.current = false;
       activePointerIdRef.current = null;
+      if (!mountedRef.current) return;
       triggerHaptic("error");
       setMicError(err instanceof Error ? err.message : "Could not start recording.");
+    } finally {
+      startingRecordingRef.current = false;
     }
   };
 
@@ -201,16 +219,21 @@ export function ConversationScreen({
 
     const rec = recordingRef.current;
     if (!rec) {
-      setIsRecording(false);
+      if (mountedRef.current) {
+        setIsRecording(false);
+      }
       return;
     }
 
     recordingRef.current = null;
-    setIsRecording(false);
+    if (mountedRef.current) {
+      setIsRecording(false);
+    }
     triggerHaptic("stop");
 
     try {
       const { blob, mimeType, durationMs } = await rec.stop();
+      if (!mountedRef.current) return;
       if (durationMs < 350 || blob.size < 200) {
         triggerHaptic("error");
         setMicError("Recording was too short. Hold the button while speaking.");
@@ -218,10 +241,13 @@ export function ConversationScreen({
       }
       await onRecordedAudio(blob, mimeType, durationMs);
     } catch (err) {
+      if (!mountedRef.current) return;
       triggerHaptic("error");
       setMicError(err instanceof Error ? err.message : "Recording failed.");
     }
   };
+
+  finishHoldRef.current = finishHold;
 
   const handleTypedSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -229,7 +255,15 @@ export function ConversationScreen({
     if (!cleaned || busyLabel) return;
     setTypedSinhala("");
     setShowTypeBox(false);
-    await onSubmitTypedSinhala(cleaned);
+    try {
+      await onSubmitTypedSinhala(cleaned);
+    } catch (err) {
+      if (mountedRef.current) {
+        setMicError(
+          err instanceof Error ? err.message : "Could not submit typed Sinhala."
+        );
+      }
+    }
   };
 
   const activeErrorMessage = micError || errorState?.message || null;

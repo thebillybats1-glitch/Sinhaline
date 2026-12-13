@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   ArrowLeft,
   AudioLines,
@@ -41,7 +41,7 @@ interface SettingsScreenProps {
   canInstall: boolean;
   isInstalled: boolean;
   onPromptInstall: () => Promise<boolean>;
-  onUpdateSettings: (next: AppSettings) => void;
+  onUpdateSettings: React.Dispatch<React.SetStateAction<AppSettings>>;
   onClearAllData: () => void;
   onBack: () => void;
 }
@@ -74,18 +74,38 @@ export function SettingsScreen({
     useState<OfflineTranslateOverview | null>(null);
   const [modelUrl, setModelUrl] = useState("");
   const [translateModelUrl, setTranslateModelUrl] = useState("");
-  const [modelBusy, setModelBusy] = useState<string | null>(null);
-  const [modelError, setModelError] = useState<string | null>(null);
-  const [downloadPercent, setDownloadPercent] = useState<number | null>(null);
+  const [sttModelBusy, setSttModelBusy] = useState<string | null>(null);
+  const [sttModelError, setSttModelError] = useState<string | null>(null);
+  const [sttDownloadPercent, setSttDownloadPercent] = useState<number | null>(null);
+  const [translateModelBusy, setTranslateModelBusy] = useState<string | null>(null);
+  const [translateModelError, setTranslateModelError] = useState<string | null>(null);
+  const [translateDownloadPercent, setTranslateDownloadPercent] = useState<number | null>(null);
+  const mountedRef = useRef(true);
 
   const refreshOfflineOverview = async () => {
-    const [sttNext, translateNext] = await Promise.all([
-      offlineSttManager.getOverview(),
-      offlineTranslateManager.getOverview()
-    ]);
-    setOfflineOverview(sttNext);
-    setTranslateOverview(translateNext);
+    try {
+      const [sttNext, translateNext] = await Promise.all([
+        offlineSttManager.getOverview(),
+        offlineTranslateManager.getOverview()
+      ]);
+      if (!mountedRef.current) return;
+      setOfflineOverview(sttNext);
+      setTranslateOverview(translateNext);
+    } catch (err) {
+      if (!mountedRef.current) return;
+      const message =
+        err instanceof Error ? err.message : "Could not inspect offline model storage.";
+      setSttModelError((prev) => prev ?? message);
+      setTranslateModelError((prev) => prev ?? message);
+    }
   };
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     const sync = () => setTtsStatus(getSinhalaTtsStatus());
@@ -103,26 +123,30 @@ export function SettingsScreen({
   };
 
   const handleImportModel = async () => {
-    setModelError(null);
-    setModelBusy("Importing model into app storage...");
+    setSttModelError(null);
+    setSttModelBusy("Importing model into app storage...");
     try {
       const res = await offlineSttManager.importSttModel({ setActive: true });
-      if (!res.cancelled) {
+      if (!res.cancelled && mountedRef.current) {
         await refreshOfflineOverview();
       }
     } catch (err) {
-      setModelError(err instanceof Error ? err.message : "Could not import model file.");
+      if (mountedRef.current) {
+        setSttModelError(err instanceof Error ? err.message : "Could not import model file.");
+      }
     } finally {
-      setModelBusy(null);
+      if (mountedRef.current) {
+        setSttModelBusy(null);
+      }
     }
   };
 
   const handleDownloadModel = async () => {
     const trimmedUrl = modelUrl.trim();
     if (!trimmedUrl) return;
-    setModelError(null);
-    setDownloadPercent(0);
-    setModelBusy("Downloading model...");
+    setSttModelError(null);
+    setSttDownloadPercent(0);
+    setSttModelBusy("Downloading model...");
     try {
       const targetEntry: OfflineModelEntry =
         offlineOverview?.activeModel ?? DEFAULT_SINHASPEECH_STT_MODEL;
@@ -131,75 +155,98 @@ export function SettingsScreen({
         entry: targetEntry,
         setActive: true,
         onProgress: (ev) => {
-          setDownloadPercent(ev.percent);
+          if (mountedRef.current) {
+            setSttDownloadPercent(ev.percent);
+          }
         }
       });
+      if (!mountedRef.current) return;
       setModelUrl("");
       await refreshOfflineOverview();
     } catch (err) {
-      setModelError(err instanceof Error ? err.message : "Model download failed.");
+      if (mountedRef.current) {
+        setSttModelError(err instanceof Error ? err.message : "Model download failed.");
+      }
     } finally {
-      setModelBusy(null);
-      setDownloadPercent(null);
+      if (mountedRef.current) {
+        setSttModelBusy(null);
+        setSttDownloadPercent(null);
+      }
     }
   };
 
   const handleLoadOrUnloadModel = async () => {
-    setModelError(null);
+    setSttModelError(null);
     try {
       if (offlineOverview?.loadedFilename) {
-        setModelBusy("Unloading model...");
+        setSttModelBusy("Unloading model...");
         await offlineSttManager.unloadModel();
       } else {
-        setModelBusy("Loading Whisper model into RAM...");
+        setSttModelBusy("Loading Whisper model into RAM...");
         await offlineSttManager.loadActiveModel();
       }
-      await refreshOfflineOverview();
+      if (mountedRef.current) {
+        await refreshOfflineOverview();
+      }
     } catch (err) {
-      setModelError(err instanceof Error ? err.message : "Failed to change model state.");
+      if (mountedRef.current) {
+        setSttModelError(err instanceof Error ? err.message : "Failed to change model state.");
+      }
     } finally {
-      setModelBusy(null);
+      if (mountedRef.current) {
+        setSttModelBusy(null);
+      }
     }
   };
 
   const handleDeleteModel = async (model: OfflineModelEntry) => {
-    setModelError(null);
-    setModelBusy(`Removing ${model.filename}...`);
+    setSttModelError(null);
+    setSttModelBusy(`Removing ${model.filename}...`);
     try {
       await offlineSttManager.deleteSttModel(model);
-      await refreshOfflineOverview();
+      if (mountedRef.current) {
+        await refreshOfflineOverview();
+      }
     } catch (err) {
-      setModelError(err instanceof Error ? err.message : "Could not delete model.");
+      if (mountedRef.current) {
+        setSttModelError(err instanceof Error ? err.message : "Could not delete model.");
+      }
     } finally {
-      setModelBusy(null);
+      if (mountedRef.current) {
+        setSttModelBusy(null);
+      }
     }
   };
 
   const handleImportTranslateModel = async () => {
-    setModelError(null);
-    setModelBusy("Importing translation model...");
+    setTranslateModelError(null);
+    setTranslateModelBusy("Importing translation model...");
     try {
       const res = await offlineTranslateManager.importTranslateModel({
         setActive: true
       });
-      if (!res.cancelled) {
+      if (!res.cancelled && mountedRef.current) {
         await refreshOfflineOverview();
       }
     } catch (err) {
-      setModelError(
-        err instanceof Error ? err.message : "Could not import translation model."
-      );
+      if (mountedRef.current) {
+        setTranslateModelError(
+          err instanceof Error ? err.message : "Could not import translation model."
+        );
+      }
     } finally {
-      setModelBusy(null);
+      if (mountedRef.current) {
+        setTranslateModelBusy(null);
+      }
     }
   };
 
   const handleDownloadTranslateModel = async () => {
     const trimmed = translateModelUrl.trim();
     if (!trimmed) return;
-    setModelError(null);
-    setDownloadPercent(0);
-    setModelBusy("Downloading translation model...");
+    setTranslateModelError(null);
+    setTranslateDownloadPercent(0);
+    setTranslateModelBusy("Downloading translation model...");
     try {
       const entry =
         translateOverview?.activeModel ?? DEFAULT_NLLB_TRANSLATE_MODEL;
@@ -207,22 +254,52 @@ export function SettingsScreen({
         url: trimmed,
         entry,
         setActive: true,
-        onProgress: (ev) => setDownloadPercent(ev.percent)
+        onProgress: (ev) => {
+          if (mountedRef.current) {
+            setTranslateDownloadPercent(ev.percent);
+          }
+        }
       });
+      if (!mountedRef.current) return;
       setTranslateModelUrl("");
       await refreshOfflineOverview();
     } catch (err) {
-      setModelError(
-        err instanceof Error ? err.message : "Translation model download failed."
-      );
+      if (mountedRef.current) {
+        setTranslateModelError(
+          err instanceof Error ? err.message : "Translation model download failed."
+        );
+      }
     } finally {
-      setModelBusy(null);
-      setDownloadPercent(null);
+      if (mountedRef.current) {
+        setTranslateModelBusy(null);
+        setTranslateDownloadPercent(null);
+      }
+    }
+  };
+
+  const handleDeleteTranslateModel = async (model: OfflineModelEntry) => {
+    setTranslateModelError(null);
+    setTranslateModelBusy(`Removing ${model.filename}...`);
+    try {
+      await offlineTranslateManager.deleteTranslateModel(model);
+      if (mountedRef.current) {
+        await refreshOfflineOverview();
+      }
+    } catch (err) {
+      if (mountedRef.current) {
+        setTranslateModelError(
+          err instanceof Error ? err.message : "Could not delete translation model."
+        );
+      }
+    } finally {
+      if (mountedRef.current) {
+        setTranslateModelBusy(null);
+      }
     }
   };
 
   const update = (patch: Partial<AppSettings>) => {
-    onUpdateSettings({ ...settings, ...patch });
+    onUpdateSettings((prev) => ({ ...prev, ...patch }));
   };
 
   const engines = health?.availableEngines ?? [];
@@ -266,7 +343,7 @@ export function SettingsScreen({
           {canInstall && (
             <button
               type="button"
-              onClick={() => void onPromptInstall()}
+              onClick={() => void onPromptInstall().catch(() => {})}
               className="flex min-h-11 w-full items-center justify-center gap-2 rounded-xl bg-teal-700 px-4 text-sm font-semibold text-white hover:bg-teal-800"
             >
               <Download className="h-4 w-4" />
@@ -501,23 +578,23 @@ export function SettingsScreen({
                 </p>
               )}
 
-              {modelError && (
+              {sttModelError && (
                 <p className="rounded-xl border border-rose-200 bg-rose-50 p-2.5 text-xs text-rose-800">
-                  {modelError}
+                  {sttModelError}
                 </p>
               )}
 
-              {modelBusy && (
+              {sttModelBusy && (
                 <div className="space-y-1 text-xs text-teal-800">
                   <p className="font-medium">
-                    {modelBusy}
-                    {downloadPercent !== null ? ` (${downloadPercent}%)` : ""}
+                    {sttModelBusy}
+                    {sttDownloadPercent !== null ? ` (${sttDownloadPercent}%)` : ""}
                   </p>
-                  {downloadPercent !== null && (
+                  {sttDownloadPercent !== null && (
                     <div className="h-1.5 w-full overflow-hidden rounded-full bg-stone-200">
                       <div
                         className="h-full rounded-full bg-teal-700 transition-[width]"
-                        style={{ width: `${Math.min(100, Math.max(0, downloadPercent))}%` }}
+                        style={{ width: `${Math.min(100, Math.max(0, sttDownloadPercent))}%` }}
                       />
                     </div>
                   )}
@@ -527,7 +604,7 @@ export function SettingsScreen({
               <div className="flex flex-wrap gap-2">
                 <button
                   type="button"
-                  disabled={Boolean(modelBusy)}
+                  disabled={Boolean(sttModelBusy)}
                   onClick={() => void handleImportModel()}
                   className="inline-flex min-h-10 flex-1 items-center justify-center gap-1.5 rounded-xl border border-stone-300 bg-white px-3 text-xs font-semibold text-stone-800 hover:bg-stone-50 disabled:opacity-50"
                 >
@@ -538,7 +615,7 @@ export function SettingsScreen({
                 {offlineOverview.activeModelInstalled && offlineOverview.nativeBackendReady && (
                   <button
                     type="button"
-                    disabled={Boolean(modelBusy)}
+                    disabled={Boolean(sttModelBusy)}
                     onClick={() => void handleLoadOrUnloadModel()}
                     className="inline-flex min-h-10 items-center justify-center rounded-xl bg-teal-700 px-3 text-xs font-semibold text-white hover:bg-teal-800 disabled:opacity-50"
                   >
@@ -549,7 +626,7 @@ export function SettingsScreen({
                 {offlineOverview.activeModel && offlineOverview.activeModelInstalled && (
                   <button
                     type="button"
-                    disabled={Boolean(modelBusy)}
+                    disabled={Boolean(sttModelBusy)}
                     onClick={() => void handleDeleteModel(offlineOverview.activeModel!)}
                     className="inline-flex min-h-10 items-center justify-center rounded-xl border border-rose-200 bg-rose-50 px-3 text-xs font-semibold text-rose-700 hover:bg-rose-100 disabled:opacity-50"
                   >
@@ -568,7 +645,7 @@ export function SettingsScreen({
                 />
                 <button
                   type="button"
-                  disabled={!modelUrl.trim() || Boolean(modelBusy)}
+                  disabled={!modelUrl.trim() || Boolean(sttModelBusy)}
                   onClick={() => void handleDownloadModel()}
                   className="min-h-10 rounded-xl bg-stone-900 px-3 text-xs font-semibold text-white disabled:opacity-50"
                 >
@@ -623,16 +700,62 @@ export function SettingsScreen({
                 </p>
               </div>
 
-              <div className="flex gap-2">
+              {!translateOverview.nativeBackendReady && translateOverview.backendNote && (
+                <p className="rounded-xl border border-amber-200 bg-amber-50 p-2.5 text-xs text-amber-900">
+                  {translateOverview.backendNote}
+                </p>
+              )}
+
+              {translateModelError && (
+                <p className="rounded-xl border border-rose-200 bg-rose-50 p-2.5 text-xs text-rose-800">
+                  {translateModelError}
+                </p>
+              )}
+
+              {translateModelBusy && (
+                <div className="space-y-1 text-xs text-teal-800">
+                  <p className="font-medium">
+                    {translateModelBusy}
+                    {translateDownloadPercent !== null
+                      ? ` (${translateDownloadPercent}%)`
+                      : ""}
+                  </p>
+                  {translateDownloadPercent !== null && (
+                    <div className="h-1.5 w-full overflow-hidden rounded-full bg-stone-200">
+                      <div
+                        className="h-full rounded-full bg-teal-700 transition-[width]"
+                        style={{
+                          width: `${Math.min(100, Math.max(0, translateDownloadPercent))}%`
+                        }}
+                      />
+                    </div>
+                  )}
+                </div>
+              )}
+
+              <div className="flex flex-wrap gap-2">
                 <button
                   type="button"
-                  disabled={Boolean(modelBusy)}
+                  disabled={Boolean(translateModelBusy)}
                   onClick={() => void handleImportTranslateModel()}
                   className="inline-flex min-h-10 flex-1 items-center justify-center gap-1.5 rounded-xl border border-stone-300 bg-white px-3 text-xs font-semibold text-stone-800 hover:bg-stone-50 disabled:opacity-50"
                 >
                   <FolderOpen className="h-4 w-4" />
                   <span>Import NLLB / GGUF</span>
                 </button>
+
+                {translateOverview.activeModel && translateOverview.activeModelInstalled && (
+                  <button
+                    type="button"
+                    disabled={Boolean(translateModelBusy)}
+                    onClick={() =>
+                      void handleDeleteTranslateModel(translateOverview.activeModel!)
+                    }
+                    className="inline-flex min-h-10 items-center justify-center rounded-xl border border-rose-200 bg-rose-50 px-3 text-xs font-semibold text-rose-700 hover:bg-rose-100 disabled:opacity-50"
+                  >
+                    Remove
+                  </button>
+                )}
               </div>
 
               <div className="flex gap-2">
@@ -645,7 +768,7 @@ export function SettingsScreen({
                 />
                 <button
                   type="button"
-                  disabled={!translateModelUrl.trim() || Boolean(modelBusy)}
+                  disabled={!translateModelUrl.trim() || Boolean(translateModelBusy)}
                   onClick={() => void handleDownloadTranslateModel()}
                   className="min-h-10 rounded-xl bg-stone-900 px-3 text-xs font-semibold text-white disabled:opacity-50"
                 >

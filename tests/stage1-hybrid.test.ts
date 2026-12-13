@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  ensureWav16kBytes,
   OfflineUnavailableError,
   resolveEffectiveRoute,
   toSinhalaHybrid,
@@ -221,6 +222,106 @@ describe("Hybrid online/offline STT & translation routing", () => {
       offlineTranslateProvider: offlineTranslate
     });
     expect(si.sinhalaText).toBe("මේක කීයද?");
+  });
+
+  it("avoids duplicate isReady() checks on auto-fallback paths and preserves network context on phrasebook miss", async () => {
+    const sttIsReady = vi.fn(async () => true);
+    const offlineStt: OfflineSttProvider = {
+      id: "whisper-native",
+      isReady: sttIsReady,
+      transcribe: vi.fn(async () => ({
+        text: "හරි",
+        engine: "whisper-native",
+        latencyMs: 180
+      }))
+    };
+
+    const translateIsReady = vi.fn(async () => true);
+    const offlineTranslate: OfflineTranslateProvider = {
+      id: "offline-rules",
+      isReady: translateIsReady,
+      translateAndSuggest: vi.fn(async () => ({
+        englishText: "Okay",
+        isUncertain: false,
+        translationEngine: "offline-rules",
+        suggestedReplies: [
+          { english: "Yes", sinhala: "ඔව්", singlish: "ow", tone: "short" as const },
+          { english: "Thanks", sinhala: "ස්තූතියි", singlish: "sthuthiyi", tone: "polite" as const }
+        ]
+      })),
+      toSinhala: vi.fn(async () => {
+        throw new Error("That custom English phrase is not in the offline phrasebook.");
+      })
+    };
+
+    const networkFail = vi.fn(async () => {
+      throw new TypeError("Failed to fetch");
+    });
+
+    await transcribeHybrid({
+      blob: wavBlob,
+      mimeType: "audio/wav",
+      mode: "ptt",
+      isOnline: true,
+      connectivityMode: "auto",
+      onlineTranscribeFn: networkFail,
+      offlineSttProvider: offlineStt
+    });
+    expect(sttIsReady).toHaveBeenCalledTimes(1);
+
+    await translateAndSuggestHybrid({
+      sinhalaText: "හරි",
+      history: [],
+      isOnline: true,
+      connectivityMode: "auto",
+      onlineTranslateFn: networkFail,
+      offlineTranslateProvider: offlineTranslate
+    });
+    expect(translateIsReady).toHaveBeenCalledTimes(1);
+
+    translateIsReady.mockClear();
+    await expect(
+      toSinhalaHybrid({
+        englishText: "Unusual custom sentence",
+        register: "polite",
+        history: [],
+        isOnline: true,
+        connectivityMode: "auto",
+        onlineToSinhalaFn: networkFail,
+        offlineTranslateProvider: offlineTranslate
+      })
+    ).rejects.toThrow(/network unreachable.*not in the offline phrasebook/i);
+    expect(translateIsReady).toHaveBeenCalledTimes(1);
+  });
+
+  it("wraps decodeAudioData errors in ensureWav16kBytes with OfflineUnavailableError", async () => {
+    const originalWindow = globalThis.window;
+    class FailingDecodeAudioContext {
+      decodeAudioData = vi.fn(async () => {
+        throw new DOMException("Unable to decode audio data", "EncodingError");
+      });
+      close = vi.fn(async () => {});
+    }
+    Object.defineProperty(globalThis, "window", {
+      value: { AudioContext: FailingDecodeAudioContext },
+      configurable: true,
+      writable: true
+    });
+
+    try {
+      const webmBlob = new Blob([new Uint8Array([1, 2, 3, 4])], { type: "audio/webm" });
+      await expect(ensureWav16kBytes(webmBlob, "audio/webm")).rejects.toMatchObject({
+        name: "OfflineUnavailableError",
+        code: "OFFLINE_UNAVAILABLE",
+        message: expect.stringContaining("Could not decode recorded audio (audio/webm)")
+      });
+    } finally {
+      Object.defineProperty(globalThis, "window", {
+        value: originalWindow,
+        configurable: true,
+        writable: true
+      });
+    }
   });
 });
 
