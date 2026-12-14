@@ -1,6 +1,7 @@
 package lk.sinhaline.app.stt
 
 import android.app.Activity
+import android.content.ComponentCallbacks2
 import android.content.Intent
 import android.net.Uri
 import android.provider.OpenableColumns
@@ -14,13 +15,16 @@ import com.getcapacitor.PluginMethod
 import com.getcapacitor.annotation.ActivityCallback
 import com.getcapacitor.annotation.CapacitorPlugin
 import java.io.File
+import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
 import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Capacitor Android plugin for true offline Sinhala STT via `whisper.cpp` (NDK).
@@ -34,6 +38,7 @@ class SinhalineOfflineSttPlugin : Plugin() {
 
     private val inferenceExecutor = Executors.newSingleThreadExecutor()
     private val ioExecutor = Executors.newSingleThreadExecutor()
+    private val downloadCancelled = AtomicBoolean(false)
 
     @Volatile
     private var nativeContextPtr: Long = 0L
@@ -153,6 +158,14 @@ class SinhalineOfflineSttPlugin : Plugin() {
     }
 
     @PluginMethod
+    fun cancelDownload(call: PluginCall) {
+        downloadCancelled.set(true)
+        val ret = JSObject()
+        ret.put("cancelled", true)
+        call.resolve(ret)
+    }
+
+    @PluginMethod
     fun downloadModel(call: PluginCall) {
         val urlStr = call.getString("url")?.trim()
         val filename = call.getString("filename")?.trim()
@@ -167,40 +180,64 @@ class SinhalineOfflineSttPlugin : Plugin() {
             return
         }
 
+        downloadCancelled.set(false)
+
         ioExecutor.execute {
             val targetFile = File(getModelsDir(), filename!!)
             val partFile = File(getModelsDir(), "$filename.part")
             var conn: HttpURLConnection? = null
 
             try {
+                if (downloadCancelled.get()) {
+                    call.reject("Model download cancelled.")
+                    return@execute
+                }
+
+                val existingBytes = if (partFile.exists() && partFile.isFile) partFile.length() else 0L
                 val url = URL(urlStr)
                 conn = (url.openConnection() as HttpURLConnection).apply {
                     requestMethod = "GET"
                     instanceFollowRedirects = true
                     connectTimeout = 20_000
                     readTimeout = 60_000
+                    if (existingBytes > 0L) {
+                        setRequestProperty("Range", "bytes=$existingBytes-")
+                    }
                 }
 
                 val code = conn.responseCode
-                if (code !in 200..299) {
+                if (code !in 200..299 && code != HttpURLConnection.HTTP_PARTIAL) {
                     call.reject("Model download failed with HTTP $code.")
                     return@execute
                 }
 
-                val totalBytes = conn.contentLengthLong
-                val digest = MessageDigest.getInstance("SHA-256")
-                var bytesDownloaded = 0L
+                val appendMode = (code == HttpURLConnection.HTTP_PARTIAL) && existingBytes > 0L
+                val baseOffset = if (appendMode) existingBytes else 0L
+                val contentLen = conn.contentLengthLong
+                val totalBytes = if (contentLen > 0L) baseOffset + contentLen else -1L
+                var bytesDownloaded = baseOffset
                 var lastProgressAt = 0L
 
+                if (bytesDownloaded > 0L) {
+                    emitDownloadProgress(filename, bytesDownloaded, totalBytes)
+                }
+
                 conn.inputStream.use { input ->
-                    FileOutputStream(partFile).use { output ->
+                    FileOutputStream(partFile, appendMode).use { output ->
                         val buffer = ByteArray(64 * 1024)
                         while (true) {
+                            if (downloadCancelled.get()) {
+                                output.flush()
+                                throw DownloadCancelledException("Model download cancelled.")
+                            }
                             val read = input.read(buffer)
                             if (read < 0) break
                             if (read == 0) continue
+                            if (downloadCancelled.get()) {
+                                output.flush()
+                                throw DownloadCancelledException("Model download cancelled.")
+                            }
                             output.write(buffer, 0, read)
-                            digest.update(buffer, 0, read)
                             bytesDownloaded += read
 
                             val now = System.currentTimeMillis()
@@ -213,8 +250,12 @@ class SinhalineOfflineSttPlugin : Plugin() {
                     }
                 }
 
+                if (downloadCancelled.get()) {
+                    throw DownloadCancelledException("Model download cancelled.")
+                }
+
                 emitDownloadProgress(filename, bytesDownloaded, totalBytes)
-                val actualSha = digest.digest().joinToString("") { "%02x".format(it) }
+                val actualSha = computeSha256(partFile)
 
                 if (!expectedSha256.isNullOrEmpty() && actualSha != expectedSha256) {
                     partFile.delete()
@@ -237,8 +278,9 @@ class SinhalineOfflineSttPlugin : Plugin() {
                 ret.put("sha256", actualSha)
                 ret.put("path", targetFile.absolutePath)
                 call.resolve(ret)
+            } catch (_: DownloadCancelledException) {
+                call.reject("Model download cancelled.")
             } catch (e: Exception) {
-                partFile.delete()
                 call.reject("Model download error: ${e.message}", e)
             } finally {
                 conn?.disconnect()
@@ -470,6 +512,30 @@ class SinhalineOfflineSttPlugin : Plugin() {
         }
     }
 
+    fun onTrimMemory(level: Int) {
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
+            inferenceExecutor.execute {
+                releaseContextLocked()
+            }
+        }
+    }
+
+    private fun computeSha256(file: File): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        FileInputStream(file).use { input ->
+            val buffer = ByteArray(64 * 1024)
+            while (true) {
+                val read = input.read(buffer)
+                if (read < 0) break
+                if (read == 0) continue
+                digest.update(buffer, 0, read)
+            }
+        }
+        return digest.digest().joinToString("") { "%02x".format(it) }
+    }
+
+    private class DownloadCancelledException(message: String) : IOException(message)
+
     private fun releaseContextLocked() {
         val ptr = nativeContextPtr
         if (ptr != 0L) {
@@ -510,6 +576,7 @@ class SinhalineOfflineSttPlugin : Plugin() {
     }
 
     override fun handleOnDestroy() {
+        downloadCancelled.set(true)
         inferenceExecutor.execute { releaseContextLocked() }
         inferenceExecutor.shutdown()
         ioExecutor.shutdown()

@@ -12,6 +12,15 @@ import {
   phraseEntryToSuggestedReply
 } from "../src/components/PhrasebookDrawer";
 import { loadConversations, saveConversations } from "../src/lib/storage.js";
+import {
+  getSinhalaTtsStatus,
+  isTtsSpeaking,
+  refreshNativeSinhalaTtsStatus,
+  speakSinhala,
+  stopSpeaking,
+  type SinhalineTtsPluginLike,
+  type SpeechSynthesisLike
+} from "../src/lib/tts.js";
 
 function makeTurn(id: string, overrides: Partial<Turn> = {}): Turn {
   return {
@@ -465,5 +474,163 @@ describe("Phase 5 SettingsScreen model switcher & PhrasebookDrawer wiring", () =
     expect(drawerSrc).toContain('e.key === "Escape"');
     expect(drawerSrc).toContain("onSelectPhrase(phraseEntryToSuggestedReply(entry));");
     expect(drawerSrc).toContain("onClose();");
+  });
+});
+
+describe("Phase 5 Android native reliability & Capacitor TTS fallback", () => {
+  afterEach(() => {
+    stopSpeaking(null, null);
+    vi.unstubAllGlobals();
+  });
+
+  it("uses SinhalineTts fallback when Web Speech has no Sinhala voice and tracks speaking state", async () => {
+    const emptySynth: SpeechSynthesisLike = {
+      getVoices: () => [{ name: "English US", lang: "en-US" }],
+      speak: vi.fn(),
+      cancel: vi.fn()
+    };
+
+    let resolveSpeak!: (val: { completed?: boolean }) => void;
+    const nativeTts: SinhalineTtsPluginLike = {
+      getStatus: vi.fn(async () => ({
+        supported: true,
+        hasSinhalaVoice: true,
+        voiceName: "si-lk-x-sfg-local",
+        lang: "si-LK"
+      })),
+      speak: vi.fn(
+        () =>
+          new Promise<{ completed?: boolean }>((resolve) => {
+            resolveSpeak = resolve;
+          })
+      ),
+      stop: vi.fn(async () => ({ stopped: true }))
+    };
+
+    vi.stubGlobal("window", {
+      Capacitor: {
+        isNativePlatform: () => true,
+        Plugins: {
+          SinhalineTts: nativeTts
+        }
+      }
+    });
+
+    const refreshed = await refreshNativeSinhalaTtsStatus(nativeTts);
+    expect(refreshed?.hasSinhalaVoice).toBe(true);
+    expect(refreshed?.voiceName).toBe("si-lk-x-sfg-local");
+
+    const status = getSinhalaTtsStatus(emptySynth, nativeTts);
+    expect(status.supported).toBe(true);
+    expect(status.hasSinhalaVoice).toBe(true);
+    expect(status.voice?.lang).toBe("si-LK");
+
+    vi.useFakeTimers();
+    try {
+      let ended = false;
+      const result = speakSinhala("ආයුබෝවන්", {
+        synth: emptySynth,
+        nativePlugin: nativeTts,
+        onEnd: () => {
+          ended = true;
+        }
+      });
+
+      expect(result).toEqual({ ok: true, voiceName: "si-lk-x-sfg-local" });
+      expect(nativeTts.speak).toHaveBeenCalledWith(
+        expect.objectContaining({
+          text: "ආයුබෝවන්",
+          rate: 0.92,
+          pitch: 1.0
+        })
+      );
+      expect(isTtsSpeaking()).toBe(true);
+
+      resolveSpeak({ completed: true });
+      await vi.waitFor(() => {
+        expect(ended).toBe(true);
+      });
+      vi.advanceTimersByTime(300);
+      expect(isTtsSpeaking()).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("stops active native TTS playback cleanly and resets speaking state", () => {
+    vi.useFakeTimers();
+    try {
+      const nativeTts: SinhalineTtsPluginLike = {
+        getStatus: vi.fn(async () => ({
+          supported: true,
+          hasSinhalaVoice: true,
+          voiceName: "si-LK",
+          lang: "si-LK"
+        })),
+        speak: vi.fn(() => new Promise<{ completed?: boolean }>(() => {})),
+        stop: vi.fn(async () => ({ stopped: true }))
+      };
+
+      const res = speakSinhala("කීයද?", {
+        synth: null,
+        nativePlugin: nativeTts
+      });
+      expect(res.ok).toBe(true);
+      expect(isTtsSpeaking()).toBe(true);
+
+      stopSpeaking(null, nativeTts);
+      expect(nativeTts.stop).toHaveBeenCalledTimes(1);
+      vi.advanceTimersByTime(300);
+      expect(isTtsSpeaking()).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("verifies download cancellation, Range resume, trimMemory, and SinhalineTts native wiring", async () => {
+    const sttSrc = await readFile(
+      path.resolve("android/app/src/main/java/lk/sinhaline/app/stt/SinhalineOfflineSttPlugin.kt"),
+      "utf8"
+    );
+    const translateSrc = await readFile(
+      path.resolve("android/app/src/main/java/lk/sinhaline/app/translate/SinhalineOfflineTranslatePlugin.kt"),
+      "utf8"
+    );
+    const mainActivitySrc = await readFile(
+      path.resolve("android/app/src/main/java/lk/sinhaline/app/MainActivity.java"),
+      "utf8"
+    );
+    const ttsPluginSrc = await readFile(
+      path.resolve("android/app/src/main/java/lk/sinhaline/app/tts/SinhalineTtsPlugin.kt"),
+      "utf8"
+    );
+
+    for (const pluginSrc of [sttSrc, translateSrc]) {
+      expect(pluginSrc).toContain("downloadCancelled");
+      expect(pluginSrc).toContain("AtomicBoolean");
+      expect(pluginSrc).toContain("fun cancelDownload(call: PluginCall)");
+      expect(pluginSrc).toContain("Range");
+      expect(pluginSrc).toContain("bytes=");
+      expect(pluginSrc).toContain("HttpURLConnection.HTTP_PARTIAL");
+      expect(pluginSrc).toContain("FileOutputStream(partFile, appendMode)");
+      expect(pluginSrc).toContain("computeSha256(partFile)");
+      expect(pluginSrc).toContain("fun onTrimMemory(level: Int)");
+      expect(pluginSrc).toContain("ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW");
+    }
+
+    expect(sttSrc).toContain("releaseContextLocked()");
+    expect(translateSrc).toContain("unloadLocked()");
+
+    expect(mainActivitySrc).toContain("onTrimMemory(int level)");
+    expect(mainActivitySrc).toContain("onLowMemory()");
+    expect(mainActivitySrc).toContain("getBridge()");
+    expect(mainActivitySrc).toContain("SinhalineTtsPlugin.class");
+
+    expect(ttsPluginSrc).toContain('@CapacitorPlugin(name = "SinhalineTts")');
+    expect(ttsPluginSrc).toContain("fun getStatus(call: PluginCall)");
+    expect(ttsPluginSrc).toContain("fun speak(call: PluginCall)");
+    expect(ttsPluginSrc).toContain("fun stop(call: PluginCall)");
+    expect(ttsPluginSrc).toContain('"si"');
+    expect(ttsPluginSrc).toContain('"LK"');
   });
 });

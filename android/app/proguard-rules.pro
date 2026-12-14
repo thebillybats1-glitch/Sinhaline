@@ -20,6 +20,7 @@
 -keep class lk.sinhaline.app.stt.SinhalineOfflineSttPlugin { *; }
 -keep class lk.sinhaline.app.translate.SinhalineOfflineTranslatePlugin { *; }
 -keep class lk.sinhaline.app.translate.NativeTranslateBackend { *; }
+-keep class lk.sinhaline.app.tts.SinhalineTtsPlugin { *; }
 -keep class lk.sinhaline.app.stt.WhisperNativeBridge {
     native <methods>;
     public *;

@@ -1,3 +1,6 @@
+import { registerPlugin } from "@capacitor/core";
+import { isCapacitorNative } from "./platform";
+
 export interface TtsVoiceLike {
   name: string;
   lang: string;
@@ -29,6 +32,32 @@ export interface SinhalaTtsStatus {
   voiceName?: string;
 }
 
+export interface NativeSinhalaTtsStatusResult {
+  supported: boolean;
+  hasSinhalaVoice: boolean;
+  voiceName?: string;
+  lang?: string;
+  error?: string;
+}
+
+export interface NativeSinhalaTtsSpeakOptions {
+  text: string;
+  rate?: number;
+  pitch?: number;
+}
+
+export interface NativeSinhalaTtsSpeakResult {
+  completed?: boolean;
+  stopped?: boolean;
+  utteranceId?: string;
+}
+
+export interface SinhalineTtsPluginLike {
+  getStatus(): Promise<NativeSinhalaTtsStatusResult>;
+  speak(options: NativeSinhalaTtsSpeakOptions): Promise<NativeSinhalaTtsSpeakResult>;
+  stop(): Promise<{ stopped?: boolean }>;
+}
+
 export type SpeakSinhalaResult =
   | { ok: true; voiceName: string }
   | {
@@ -43,6 +72,12 @@ export const NO_SINHALA_VOICE_MESSAGE =
 const TTS_ECHO_TAIL_MS = 250;
 let activeTtsCount = 0;
 let ttsTailUntilMs = 0;
+let nativeTtsStopRequested = false;
+let cachedNativeStatus: SinhalaTtsStatus | null = null;
+let inflightNativeStatusPromise: Promise<SinhalaTtsStatus | null> | null = null;
+const nativeStatusListeners = new Set<() => void>();
+
+const registeredNativeTts = registerPlugin<SinhalineTtsPluginLike>("SinhalineTts");
 
 function markTtsStarted(): void {
   activeTtsCount++;
@@ -51,6 +86,98 @@ function markTtsStarted(): void {
 function markTtsStopped(): void {
   activeTtsCount = Math.max(0, activeTtsCount - 1);
   ttsTailUntilMs = Date.now() + TTS_ECHO_TAIL_MS;
+}
+
+function getGlobalPluginsBridge(): Record<string, SinhalineTtsPluginLike | undefined> | undefined {
+  if (typeof window === "undefined") return undefined;
+  const win = window as unknown as {
+    Capacitor?: {
+      Plugins?: Record<string, SinhalineTtsPluginLike | undefined>;
+    };
+  };
+  return win.Capacitor?.Plugins;
+}
+
+function resolveNativeTtsPlugin(
+  override?: SinhalineTtsPluginLike | null
+): SinhalineTtsPluginLike | null {
+  if (override !== undefined) {
+    return override;
+  }
+  const globalPlugin = getGlobalPluginsBridge()?.SinhalineTts;
+  if (globalPlugin && typeof globalPlugin.getStatus === "function" && typeof globalPlugin.speak === "function") {
+    return globalPlugin;
+  }
+  if (isCapacitorNative() && typeof registeredNativeTts.getStatus === "function") {
+    return registeredNativeTts;
+  }
+  return null;
+}
+
+function normalizeNativeStatus(raw: NativeSinhalaTtsStatusResult): SinhalaTtsStatus {
+  const supported = Boolean(raw?.supported);
+  const hasSinhalaVoice = supported && Boolean(raw?.hasSinhalaVoice);
+  const voiceName = raw?.voiceName?.trim() || (hasSinhalaVoice ? "Android Sinhala TTS" : undefined);
+  const lang = raw?.lang?.trim() || (hasSinhalaVoice ? "si-LK" : "");
+  const voice: TtsVoiceLike | null = hasSinhalaVoice
+    ? {
+        name: voiceName!,
+        lang,
+        localService: true
+      }
+    : null;
+
+  return {
+    supported,
+    hasSinhalaVoice,
+    voice,
+    voiceName: voice?.name
+  };
+}
+
+function notifyNativeStatusListeners(): void {
+  for (const listener of [...nativeStatusListeners]) {
+    try {
+      listener();
+    } catch {
+      // ignore listener errors
+    }
+  }
+}
+
+export async function refreshNativeSinhalaTtsStatus(
+  nativePlugin: SinhalineTtsPluginLike | null = resolveNativeTtsPlugin()
+): Promise<SinhalaTtsStatus | null> {
+  if (!nativePlugin) {
+    cachedNativeStatus = null;
+    return null;
+  }
+
+  if (nativePlugin === resolveNativeTtsPlugin() && inflightNativeStatusPromise) {
+    return inflightNativeStatusPromise;
+  }
+
+  let task: Promise<SinhalaTtsStatus | null> | null = null;
+  task = (async () => {
+    try {
+      const raw = await nativePlugin.getStatus();
+      const normalized = normalizeNativeStatus(raw);
+      cachedNativeStatus = normalized;
+      notifyNativeStatusListeners();
+      return normalized;
+    } catch {
+      return cachedNativeStatus;
+    } finally {
+      if (inflightNativeStatusPromise === task) {
+        inflightNativeStatusPromise = null;
+      }
+    }
+  })();
+
+  if (nativePlugin === resolveNativeTtsPlugin()) {
+    inflightNativeStatusPromise = task;
+  }
+  return task;
 }
 
 /**
@@ -102,9 +229,39 @@ export function findSinhalaVoice(
 }
 
 export function getSinhalaTtsStatus(
-  synth: SpeechSynthesisLike | null = getDefaultSynth()
+  synth: SpeechSynthesisLike | null = getDefaultSynth(),
+  nativePlugin: SinhalineTtsPluginLike | null = resolveNativeTtsPlugin()
 ): SinhalaTtsStatus {
-  if (!synth || typeof synth.getVoices !== "function") {
+  const hasSynth = Boolean(synth && typeof synth.getVoices === "function");
+  const webVoice = hasSynth ? findSinhalaVoice(synth!.getVoices()) : null;
+
+  if (webVoice) {
+    return {
+      supported: true,
+      hasSinhalaVoice: true,
+      voice: webVoice,
+      voiceName: webVoice.name
+    };
+  }
+
+  if (nativePlugin) {
+    void refreshNativeSinhalaTtsStatus(nativePlugin);
+    if (cachedNativeStatus?.hasSinhalaVoice) {
+      return cachedNativeStatus;
+    }
+    if (cachedNativeStatus?.supported) {
+      return cachedNativeStatus;
+    }
+    if (!hasSynth) {
+      return {
+        supported: true,
+        hasSinhalaVoice: false,
+        voice: null
+      };
+    }
+  }
+
+  if (!hasSynth) {
     return {
       supported: false,
       hasSinhalaVoice: false,
@@ -112,19 +269,18 @@ export function getSinhalaTtsStatus(
     };
   }
 
-  const voices = synth.getVoices();
-  const voice = findSinhalaVoice(voices);
   return {
     supported: true,
-    hasSinhalaVoice: voice !== null,
-    voice,
-    voiceName: voice?.name
+    hasSinhalaVoice: false,
+    voice: null
   };
 }
 
 export function stopSpeaking(
-  synth: SpeechSynthesisLike | null = getDefaultSynth()
+  synth: SpeechSynthesisLike | null = getDefaultSynth(),
+  nativePlugin: SinhalineTtsPluginLike | null = resolveNativeTtsPlugin()
 ): void {
+  nativeTtsStopRequested = true;
   activeTtsCount = 0;
   ttsTailUntilMs = Date.now() + TTS_ECHO_TAIL_MS;
   try {
@@ -132,18 +288,29 @@ export function stopSpeaking(
   } catch {
     // ignore speechSynthesis cancel errors in restricted webviews
   }
+  if (nativePlugin && typeof nativePlugin.stop === "function") {
+    try {
+      void Promise.resolve(nativePlugin.stop()).catch(() => {});
+    } catch {
+      // ignore native TTS stop errors
+    }
+  }
 }
 
 export function subscribeVoicesChanged(
   listener: () => void,
   synth: SpeechSynthesisLike | null = getDefaultSynth()
 ): () => void {
-  if (!synth?.addEventListener || !synth?.removeEventListener) {
-    return () => {};
+  nativeStatusListeners.add(listener);
+  const hasSynthListeners = Boolean(synth?.addEventListener && synth?.removeEventListener);
+  if (hasSynthListeners) {
+    synth!.addEventListener!("voiceschanged", listener);
   }
-  synth.addEventListener("voiceschanged", listener);
   return () => {
-    synth.removeEventListener?.("voiceschanged", listener);
+    nativeStatusListeners.delete(listener);
+    if (hasSynthListeners) {
+      synth!.removeEventListener!("voiceschanged", listener);
+    }
   };
 }
 
@@ -151,6 +318,7 @@ export function speakSinhala(
   text: string,
   opts?: {
     synth?: SpeechSynthesisLike | null;
+    nativePlugin?: SinhalineTtsPluginLike | null;
     createUtterance?: (text: string) => SpeechUtteranceLike;
     onEnd?: () => void;
     onError?: () => void;
@@ -166,7 +334,68 @@ export function speakSinhala(
   }
 
   const synth = opts?.synth === undefined ? getDefaultSynth() : opts.synth;
-  const status = getSinhalaTtsStatus(synth);
+  const nativePlugin =
+    opts?.nativePlugin === undefined ? resolveNativeTtsPlugin() : opts.nativePlugin;
+  const hasSynth = Boolean(synth && typeof synth.getVoices === "function");
+  const webVoice = hasSynth ? findSinhalaVoice(synth!.getVoices()) : null;
+
+  if (!webVoice && nativePlugin) {
+    nativeTtsStopRequested = false;
+    const voiceLabel = cachedNativeStatus?.voiceName || "Android Sinhala TTS";
+    activeTtsCount = 0;
+    markTtsStarted();
+
+    let settled = false;
+    const finishNative = (cb?: () => void) => {
+      if (settled) return;
+      settled = true;
+      markTtsStopped();
+      cb?.();
+    };
+
+    try {
+      void Promise.resolve(
+        nativePlugin.speak({
+          text: trimmed,
+          rate: 0.92,
+          pitch: 1.0
+        })
+      )
+        .then(() => {
+          if (nativeTtsStopRequested) {
+            if (!settled) {
+              settled = true;
+              activeTtsCount = 0;
+              ttsTailUntilMs = Date.now() + TTS_ECHO_TAIL_MS;
+              opts?.onEnd?.();
+            }
+            return;
+          }
+          finishNative(opts?.onEnd);
+        })
+        .catch(() => {
+          if (nativeTtsStopRequested) {
+            if (!settled) {
+              settled = true;
+              activeTtsCount = 0;
+              ttsTailUntilMs = Date.now() + TTS_ECHO_TAIL_MS;
+              opts?.onEnd?.();
+            }
+            return;
+          }
+          finishNative(opts?.onError);
+        });
+    } catch {
+      finishNative(opts?.onError);
+    }
+
+    return {
+      ok: true,
+      voiceName: voiceLabel
+    };
+  }
+
+  const status = getSinhalaTtsStatus(synth, null);
   if (!status.supported || !synth) {
     return {
       ok: false,
