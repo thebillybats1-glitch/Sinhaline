@@ -8,7 +8,8 @@ import {
   isNetworkUnreachableError,
   toSinhalaApi,
   transcribeAudio,
-  translateAndSuggestApi
+  translateAndSuggestApi,
+  warmupStt
 } from "../src/lib/api-client.js";
 import {
   ensureWav16kBytes,
@@ -503,6 +504,250 @@ describe("Hybrid online/offline STT & translation routing", () => {
         writable: true
       });
     }
+  });
+
+  it("rejects immediately on pre-aborted external AbortSignal and aborts in-flight fetch calls (with and without AbortSignal.any)", async () => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch");
+
+    try {
+      const preAborted = new AbortController();
+      const customReason = new DOMException("User cancelled", "AbortError");
+      preAborted.abort(customReason);
+
+      await expect(
+        fetchHealth({ apiBaseUrl: "https://example.test", signal: preAborted.signal })
+      ).rejects.toBe(customReason);
+      await expect(
+        transcribeAudio({
+          blob: wavBlob,
+          mimeType: "audio/wav",
+          apiBaseUrl: "https://example.test",
+          signal: preAborted.signal
+        })
+      ).rejects.toBe(customReason);
+      await expect(
+        translateAndSuggestApi({
+          sinhalaText: "හරි",
+          history: [],
+          apiBaseUrl: "https://example.test",
+          signal: preAborted.signal
+        })
+      ).rejects.toBe(customReason);
+      await expect(
+        toSinhalaApi({
+          englishText: "Okay",
+          register: "polite",
+          history: [],
+          apiBaseUrl: "https://example.test",
+          signal: preAborted.signal
+        })
+      ).rejects.toBe(customReason);
+      await warmupStt(undefined, "https://example.test", 5_000, preAborted.signal);
+      expect(fetchSpy).not.toHaveBeenCalled();
+
+      // Mid-flight cancellation with native AbortSignal.any (when available)
+      const ctrl1 = new AbortController();
+      let capturedSignal1: AbortSignal | null | undefined;
+      fetchSpy.mockImplementationOnce(
+        (_input, init) =>
+          new Promise<Response>((_resolve, reject) => {
+            capturedSignal1 = init?.signal;
+            capturedSignal1?.addEventListener("abort", () => {
+              reject(capturedSignal1?.reason ?? new DOMException("Aborted", "AbortError"));
+            });
+          })
+      );
+      const p1 = transcribeAudio({
+        blob: wavBlob,
+        mimeType: "audio/wav",
+        apiBaseUrl: "https://example.test",
+        timeoutMs: 30_000,
+        signal: ctrl1.signal
+      });
+      ctrl1.abort(new DOMException("Cancelled mid-flight", "AbortError"));
+      await expect(p1).rejects.toMatchObject({ name: "AbortError" });
+      expect(capturedSignal1?.aborted).toBe(true);
+
+      // Mid-flight cancellation fallback when AbortSignal.any is unavailable
+      const originalAny = AbortSignal.any;
+      Object.defineProperty(AbortSignal, "any", {
+        value: undefined,
+        configurable: true,
+        writable: true
+      });
+      try {
+        const ctrl2 = new AbortController();
+        let capturedSignal2: AbortSignal | null | undefined;
+        fetchSpy.mockImplementationOnce(
+          (_input, init) =>
+            new Promise<Response>((_resolve, reject) => {
+              capturedSignal2 = init?.signal;
+              capturedSignal2?.addEventListener("abort", () => {
+                reject(capturedSignal2?.reason ?? new DOMException("Aborted", "AbortError"));
+              });
+            })
+        );
+        const p2 = translateAndSuggestApi({
+          sinhalaText: "හරි",
+          history: [],
+          apiBaseUrl: "https://example.test",
+          timeoutMs: 30_000,
+          signal: ctrl2.signal
+        });
+        ctrl2.abort(new DOMException("Cancelled via fallback", "AbortError"));
+        await expect(p2).rejects.toMatchObject({ name: "AbortError" });
+        expect(capturedSignal2?.aborted).toBe(true);
+      } finally {
+        Object.defineProperty(AbortSignal, "any", {
+          value: originalAny,
+          configurable: true,
+          writable: true
+        });
+      }
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
+  it("rethrows immediately without offline fallback in hybrid-client when external signal aborts", async () => {
+    const sttIsReady = vi.fn(async () => true);
+    const offlineSttTranscribe = vi.fn(async () => ({
+      text: "හරි",
+      engine: "whisper-native",
+      latencyMs: 100
+    }));
+    const offlineStt: OfflineSttProvider = {
+      id: "whisper-native",
+      isReady: sttIsReady,
+      transcribe: offlineSttTranscribe
+    };
+
+    const translateIsReady = vi.fn(async () => true);
+    const offlineTranslateFn = vi.fn(async () => ({
+      englishText: "Okay",
+      isUncertain: false,
+      translationEngine: "offline-rules",
+      suggestedReplies: []
+    }));
+    const offlineToSinhalaFn = vi.fn(async () => ({
+      sinhalaText: "හරි",
+      singlishText: "hari",
+      register: "polite" as const
+    }));
+    const offlineTranslate: OfflineTranslateProvider = {
+      id: "offline-rules",
+      isReady: translateIsReady,
+      translateAndSuggest: offlineTranslateFn,
+      toSinhala: offlineToSinhalaFn
+    };
+
+    // 1. Pre-aborted signal skips both online and offline even when offline
+    const preAborted = new AbortController();
+    preAborted.abort(new DOMException("Stopped", "AbortError"));
+    const onlineNeverCalled = vi.fn();
+
+    await expect(
+      transcribeHybrid({
+        blob: wavBlob,
+        mimeType: "audio/wav",
+        mode: "live",
+        isOnline: false,
+        connectivityMode: "offline",
+        signal: preAborted.signal,
+        onlineTranscribeFn: onlineNeverCalled,
+        offlineSttProvider: offlineStt
+      })
+    ).rejects.toMatchObject({ name: "AbortError" });
+
+    await expect(
+      translateAndSuggestHybrid({
+        sinhalaText: "හරි",
+        history: [],
+        isOnline: false,
+        connectivityMode: "offline",
+        signal: preAborted.signal,
+        onlineTranslateFn: onlineNeverCalled,
+        offlineTranslateProvider: offlineTranslate
+      })
+    ).rejects.toMatchObject({ name: "AbortError" });
+
+    await expect(
+      toSinhalaHybrid({
+        englishText: "Okay",
+        register: "polite",
+        history: [],
+        isOnline: false,
+        connectivityMode: "offline",
+        signal: preAborted.signal,
+        onlineToSinhalaFn: onlineNeverCalled,
+        offlineTranslateProvider: offlineTranslate
+      })
+    ).rejects.toMatchObject({ name: "AbortError" });
+
+    expect(onlineNeverCalled).not.toHaveBeenCalled();
+    expect(sttIsReady).not.toHaveBeenCalled();
+    expect(offlineSttTranscribe).not.toHaveBeenCalled();
+    expect(translateIsReady).not.toHaveBeenCalled();
+    expect(offlineTranslateFn).not.toHaveBeenCalled();
+    expect(offlineToSinhalaFn).not.toHaveBeenCalled();
+
+    // 2. Mid-flight abort in auto mode rethrows without triggering offline fallback
+    const makeAbortableOnline = () =>
+      vi.fn(
+        ({ signal }: { signal?: AbortSignal }) =>
+          new Promise<never>((_resolve, reject) => {
+            signal?.addEventListener("abort", () => {
+              reject(signal.reason ?? new DOMException("Aborted", "AbortError"));
+            });
+          })
+      );
+
+    const sttCtrl = new AbortController();
+    const sttPromise = transcribeHybrid({
+      blob: wavBlob,
+      mimeType: "audio/wav",
+      mode: "live",
+      isOnline: true,
+      connectivityMode: "auto",
+      signal: sttCtrl.signal,
+      onlineTranscribeFn: makeAbortableOnline(),
+      offlineSttProvider: offlineStt
+    });
+    sttCtrl.abort(new DOMException("Live stopped", "AbortError"));
+    await expect(sttPromise).rejects.toMatchObject({ name: "AbortError" });
+
+    const trCtrl = new AbortController();
+    const trPromise = translateAndSuggestHybrid({
+      sinhalaText: "හරි",
+      history: [],
+      isOnline: true,
+      connectivityMode: "auto",
+      signal: trCtrl.signal,
+      onlineTranslateFn: makeAbortableOnline(),
+      offlineTranslateProvider: offlineTranslate
+    });
+    trCtrl.abort(new DOMException("Live stopped", "AbortError"));
+    await expect(trPromise).rejects.toMatchObject({ name: "AbortError" });
+
+    const siCtrl = new AbortController();
+    const siPromise = toSinhalaHybrid({
+      englishText: "Okay",
+      register: "polite",
+      history: [],
+      isOnline: true,
+      connectivityMode: "auto",
+      signal: siCtrl.signal,
+      onlineToSinhalaFn: makeAbortableOnline(),
+      offlineTranslateProvider: offlineTranslate
+    });
+    siCtrl.abort(new DOMException("Cancelled", "AbortError"));
+    await expect(siPromise).rejects.toMatchObject({ name: "AbortError" });
+
+    expect(sttIsReady).not.toHaveBeenCalled();
+    expect(offlineSttTranscribe).not.toHaveBeenCalled();
+    expect(translateIsReady).not.toHaveBeenCalled();
+    expect(offlineTranslateFn).not.toHaveBeenCalled();
+    expect(offlineToSinhalaFn).not.toHaveBeenCalled();
   });
 });
 

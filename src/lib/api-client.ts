@@ -25,41 +25,101 @@ export class ApiClientError extends Error {
   }
 }
 
+function createTimeoutError(): Error {
+  return typeof DOMException !== "undefined"
+    ? new DOMException("The operation timed out", "TimeoutError")
+    : Object.assign(new Error("The operation timed out"), {
+        name: "TimeoutError"
+      });
+}
+
+export function createAbortError(message = "The operation was aborted"): Error {
+  return typeof DOMException !== "undefined"
+    ? new DOMException(message, "AbortError")
+    : Object.assign(new Error(message), { name: "AbortError" });
+}
+
+export function getAbortReason(signal: AbortSignal): unknown {
+  return signal.reason !== undefined ? signal.reason : createAbortError();
+}
+
+export function throwIfAborted(signal?: AbortSignal): void {
+  if (signal?.aborted) {
+    throw getAbortReason(signal);
+  }
+}
+
 async function withTimeout<T>(
   timeoutMs: number | undefined,
-  fn: (signal: AbortSignal | undefined) => Promise<T>
+  fn: (signal: AbortSignal | undefined) => Promise<T>,
+  externalSignal?: AbortSignal
 ): Promise<T> {
-  if (
-    typeof timeoutMs !== "number" ||
-    !Number.isFinite(timeoutMs) ||
-    timeoutMs <= 0
-  ) {
+  throwIfAborted(externalSignal);
+
+  const hasTimeout =
+    typeof timeoutMs === "number" &&
+    Number.isFinite(timeoutMs) &&
+    timeoutMs > 0;
+
+  if (!hasTimeout) {
+    return fn(externalSignal);
+  }
+
+  if (!externalSignal) {
+    if (
+      typeof AbortSignal !== "undefined" &&
+      typeof AbortSignal.timeout === "function"
+    ) {
+      return fn(AbortSignal.timeout(timeoutMs));
+    }
+    if (typeof AbortController !== "undefined") {
+      const controller = new AbortController();
+      const timer = setTimeout(() => {
+        controller.abort(createTimeoutError());
+      }, timeoutMs);
+      try {
+        return await fn(controller.signal);
+      } finally {
+        clearTimeout(timer);
+      }
+    }
     return fn(undefined);
   }
+
   if (
     typeof AbortSignal !== "undefined" &&
-    typeof AbortSignal.timeout === "function"
+    typeof AbortSignal.timeout === "function" &&
+    typeof AbortSignal.any === "function"
   ) {
-    return fn(AbortSignal.timeout(timeoutMs));
+    const combined = AbortSignal.any([
+      externalSignal,
+      AbortSignal.timeout(timeoutMs)
+    ]);
+    return fn(combined);
   }
+
   if (typeof AbortController !== "undefined") {
     const controller = new AbortController();
+    const onExternalAbort = () => {
+      controller.abort(getAbortReason(externalSignal));
+    };
+    externalSignal.addEventListener("abort", onExternalAbort, { once: true });
+    if (externalSignal.aborted) {
+      externalSignal.removeEventListener("abort", onExternalAbort);
+      throw getAbortReason(externalSignal);
+    }
     const timer = setTimeout(() => {
-      const reason =
-        typeof DOMException !== "undefined"
-          ? new DOMException("The operation timed out", "TimeoutError")
-          : Object.assign(new Error("The operation timed out"), {
-              name: "TimeoutError"
-            });
-      controller.abort(reason);
+      controller.abort(createTimeoutError());
     }, timeoutMs);
     try {
       return await fn(controller.signal);
     } finally {
       clearTimeout(timer);
+      externalSignal.removeEventListener("abort", onExternalAbort);
     }
   }
-  return fn(undefined);
+
+  return fn(externalSignal);
 }
 
 export function isNetworkUnreachableError(err: unknown): boolean {
@@ -108,29 +168,39 @@ async function parseError(res: Response): Promise<ApiClientError> {
 export async function fetchHealth(opts?: {
   apiBaseUrl?: string;
   timeoutMs?: number;
+  signal?: AbortSignal;
 }): Promise<HealthResponse> {
   const baseUrl = resolveApiBaseUrl({ override: opts?.apiBaseUrl });
-  return withTimeout(opts?.timeoutMs ?? DEFAULT_HEALTH_TIMEOUT_MS, async (signal) => {
-    const res = await fetch(buildApiUrl("/api/health", baseUrl), { signal });
-    if (!res.ok) throw await parseError(res);
-    return (await res.json()) as HealthResponse;
-  });
+  return withTimeout(
+    opts?.timeoutMs ?? DEFAULT_HEALTH_TIMEOUT_MS,
+    async (signal) => {
+      const res = await fetch(buildApiUrl("/api/health", baseUrl), { signal });
+      if (!res.ok) throw await parseError(res);
+      return (await res.json()) as HealthResponse;
+    },
+    opts?.signal
+  );
 }
 
 export async function warmupStt(
   accessCode?: string,
   apiBaseUrl?: string,
-  timeoutMs = DEFAULT_WARMUP_TIMEOUT_MS
+  timeoutMs = DEFAULT_WARMUP_TIMEOUT_MS,
+  signal?: AbortSignal
 ): Promise<void> {
   try {
     const baseUrl = resolveApiBaseUrl({ override: apiBaseUrl });
-    await withTimeout(timeoutMs, async (signal) => {
-      await fetch(buildApiUrl("/api/warmup", baseUrl), {
-        method: "POST",
-        headers: buildHeaders(accessCode),
-        signal
-      });
-    });
+    await withTimeout(
+      timeoutMs,
+      async (reqSignal) => {
+        await fetch(buildApiUrl("/api/warmup", baseUrl), {
+          method: "POST",
+          headers: buildHeaders(accessCode),
+          signal: reqSignal
+        });
+      },
+      signal
+    );
   } catch {
     // Best-effort background warmup; ignore network or offline errors
   }
@@ -144,6 +214,7 @@ export async function transcribeAudio(params: {
   accessCode?: string;
   apiBaseUrl?: string;
   timeoutMs?: number;
+  signal?: AbortSignal;
 }): Promise<TranscribeResponse> {
   const query = new URLSearchParams();
   if (params.engine) query.set("engine", params.engine);
@@ -155,21 +226,25 @@ export async function transcribeAudio(params: {
       ? DEFAULT_LIVE_TRANSCRIBE_TIMEOUT_MS
       : DEFAULT_TRANSCRIBE_TIMEOUT_MS;
 
-  return withTimeout(params.timeoutMs ?? defaultTimeout, async (signal) => {
-    const res = await fetch(
-      buildApiUrl(`/api/transcribe?${query.toString()}`, baseUrl),
-      {
-        method: "POST",
-        headers: buildHeaders(params.accessCode, {
-          "Content-Type": params.mimeType || "audio/webm"
-        }),
-        body: params.blob,
-        signal
-      }
-    );
-    if (!res.ok) throw await parseError(res);
-    return (await res.json()) as TranscribeResponse;
-  });
+  return withTimeout(
+    params.timeoutMs ?? defaultTimeout,
+    async (signal) => {
+      const res = await fetch(
+        buildApiUrl(`/api/transcribe?${query.toString()}`, baseUrl),
+        {
+          method: "POST",
+          headers: buildHeaders(params.accessCode, {
+            "Content-Type": params.mimeType || "audio/webm"
+          }),
+          body: params.blob,
+          signal
+        }
+      );
+      if (!res.ok) throw await parseError(res);
+      return (await res.json()) as TranscribeResponse;
+    },
+    params.signal
+  );
 }
 
 export async function translateAndSuggestApi(params: {
@@ -179,24 +254,29 @@ export async function translateAndSuggestApi(params: {
   accessCode?: string;
   apiBaseUrl?: string;
   timeoutMs?: number;
+  signal?: AbortSignal;
 }): Promise<TranslateAndSuggestResponse> {
   const baseUrl = resolveApiBaseUrl({ override: params.apiBaseUrl });
-  return withTimeout(params.timeoutMs ?? DEFAULT_TRANSLATE_TIMEOUT_MS, async (signal) => {
-    const res = await fetch(buildApiUrl("/api/translate-and-suggest", baseUrl), {
-      method: "POST",
-      headers: buildHeaders(params.accessCode, {
-        "Content-Type": "application/json"
-      }),
-      body: JSON.stringify({
-        sinhalaText: params.sinhalaText,
-        history: params.history,
-        conversationNote: params.conversationNote
-      }),
-      signal
-    });
-    if (!res.ok) throw await parseError(res);
-    return (await res.json()) as TranslateAndSuggestResponse;
-  });
+  return withTimeout(
+    params.timeoutMs ?? DEFAULT_TRANSLATE_TIMEOUT_MS,
+    async (signal) => {
+      const res = await fetch(buildApiUrl("/api/translate-and-suggest", baseUrl), {
+        method: "POST",
+        headers: buildHeaders(params.accessCode, {
+          "Content-Type": "application/json"
+        }),
+        body: JSON.stringify({
+          sinhalaText: params.sinhalaText,
+          history: params.history,
+          conversationNote: params.conversationNote
+        }),
+        signal
+      });
+      if (!res.ok) throw await parseError(res);
+      return (await res.json()) as TranslateAndSuggestResponse;
+    },
+    params.signal
+  );
 }
 
 export async function toSinhalaApi(params: {
@@ -207,23 +287,28 @@ export async function toSinhalaApi(params: {
   accessCode?: string;
   apiBaseUrl?: string;
   timeoutMs?: number;
+  signal?: AbortSignal;
 }): Promise<ToSinhalaResponse> {
   const baseUrl = resolveApiBaseUrl({ override: params.apiBaseUrl });
-  return withTimeout(params.timeoutMs ?? DEFAULT_TO_SINHALA_TIMEOUT_MS, async (signal) => {
-    const res = await fetch(buildApiUrl("/api/to-sinhala", baseUrl), {
-      method: "POST",
-      headers: buildHeaders(params.accessCode, {
-        "Content-Type": "application/json"
-      }),
-      body: JSON.stringify({
-        englishText: params.englishText,
-        register: params.register,
-        history: params.history,
-        conversationNote: params.conversationNote
-      }),
-      signal
-    });
-    if (!res.ok) throw await parseError(res);
-    return (await res.json()) as ToSinhalaResponse;
-  });
+  return withTimeout(
+    params.timeoutMs ?? DEFAULT_TO_SINHALA_TIMEOUT_MS,
+    async (signal) => {
+      const res = await fetch(buildApiUrl("/api/to-sinhala", baseUrl), {
+        method: "POST",
+        headers: buildHeaders(params.accessCode, {
+          "Content-Type": "application/json"
+        }),
+        body: JSON.stringify({
+          englishText: params.englishText,
+          register: params.register,
+          history: params.history,
+          conversationNote: params.conversationNote
+        }),
+        signal
+      });
+      if (!res.ok) throw await parseError(res);
+      return (await res.json()) as ToSinhalaResponse;
+    },
+    params.signal
+  );
 }

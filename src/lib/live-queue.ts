@@ -13,11 +13,15 @@ import type { LiveAudioSegment } from "./live-audio";
  * WebSocket / Gemini Live transport plug into the same UI turn lifecycle if needed.
  */
 export interface LiveListenTransport {
-  transcribe: (segment: LiveAudioSegment) => Promise<TranscribeResponse>;
+  transcribe: (
+    segment: LiveAudioSegment,
+    signal?: AbortSignal
+  ) => Promise<TranscribeResponse>;
   translateAndSuggest: (params: {
     sinhalaText: string;
     history: HistoryTurn[];
     conversationNote?: string;
+    signal?: AbortSignal;
   }) => Promise<TranslateAndSuggestResponse>;
 }
 
@@ -109,6 +113,7 @@ export class LiveTurnQueue {
   private translateQueue: QueuedTurn[] = [];
   private activeTurnId: string | null = null;
   private activeTurnCancel: (() => void) | null = null;
+  private inFlightControllers = new Set<AbortController>();
   private translating = false;
   private disposed = false;
 
@@ -170,9 +175,14 @@ export class LiveTurnQueue {
         cancelStt();
         return;
       }
+      const controller =
+        typeof AbortController !== "undefined" ? new AbortController() : null;
+      if (controller) {
+        this.inFlightControllers.add(controller);
+      }
       this.activeSttCount++;
       void this.transport
-        .transcribe(segment)
+        .transcribe(segment, controller?.signal)
         .then((stt) => {
           resolveStt({ ok: true, stt });
         })
@@ -180,6 +190,9 @@ export class LiveTurnQueue {
           resolveStt({ ok: false, err });
         })
         .finally(() => {
+          if (controller) {
+            this.inFlightControllers.delete(controller);
+          }
           this.activeSttCount--;
           this.pumpSttQueue();
         });
@@ -207,12 +220,22 @@ export class LiveTurnQueue {
     const pendingTurns = this.translateQueue;
     const activeId = this.activeTurnId;
     const activeCancel = this.activeTurnCancel;
+    const controllers = Array.from(this.inFlightControllers);
 
     this.sttStartQueue = [];
     this.translateQueue = [];
     this.activeTurnId = null;
     this.activeTurnCancel = null;
+    this.inFlightControllers.clear();
     this.translating = false;
+
+    const abortReason =
+      typeof DOMException !== "undefined"
+        ? new DOMException("Live Listen cancelled", "AbortError")
+        : Object.assign(new Error("Live Listen cancelled"), { name: "AbortError" });
+    for (const controller of controllers) {
+      controller.abort(abortReason);
+    }
 
     activeCancel?.();
     for (const queued of pendingStarts) {
@@ -295,13 +318,20 @@ export class LiveTurnQueue {
           "updateTurnTranscribed"
         );
 
+        const translateController =
+          typeof AbortController !== "undefined" ? new AbortController() : null;
+        if (translateController) {
+          this.inFlightControllers.add(translateController);
+        }
+
         try {
           const history = this.callbacks.getHistory(current.id);
           const conversationNote = this.callbacks.getConversationNote();
           const translated = await this.transport.translateAndSuggest({
             sinhalaText: cleanedStt.text,
             history,
-            conversationNote
+            conversationNote,
+            signal: translateController?.signal
           });
 
           if (this.disposed) return;
@@ -326,6 +356,10 @@ export class LiveTurnQueue {
             () => this.callbacks.onNonFatalError?.(message),
             "onNonFatalError"
           );
+        } finally {
+          if (translateController) {
+            this.inFlightControllers.delete(translateController);
+          }
         }
 
         this.activeTurnId = null;

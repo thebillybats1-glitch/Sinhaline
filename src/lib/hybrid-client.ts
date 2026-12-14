@@ -9,6 +9,7 @@ import type {
 } from "../../shared/types";
 import {
   isNetworkUnreachableError,
+  throwIfAborted,
   toSinhalaApi,
   transcribeAudio,
   translateAndSuggestApi
@@ -182,6 +183,7 @@ export interface HybridTranscribeParams {
   preferredPttEngine?: string;
   accessCode?: string;
   apiBaseUrl?: string;
+  signal?: AbortSignal;
   /** Optional dependency injection for unit tests */
   onlineTranscribeFn?: typeof transcribeAudio;
   offlineSttProvider?: OfflineSttProvider | null;
@@ -198,6 +200,8 @@ export interface HybridTranscribeParams {
 export async function transcribeHybrid(
   params: HybridTranscribeParams
 ): Promise<TranscribeResponse> {
+  throwIfAborted(params.signal);
+
   const route = resolveEffectiveRoute({
     isOnline: params.isOnline,
     connectivityMode: params.connectivityMode
@@ -252,9 +256,13 @@ export async function transcribeHybrid(
       engine: onlineEngine,
       languageHint,
       accessCode: params.accessCode,
-      apiBaseUrl: params.apiBaseUrl
+      apiBaseUrl: params.apiBaseUrl,
+      signal: params.signal
     });
   } catch (err) {
+    if (params.signal?.aborted) {
+      throw err;
+    }
     if (
       params.connectivityMode === "auto" &&
       isNetworkUnreachableError(err) &&
@@ -276,6 +284,7 @@ export interface HybridTranslateParams {
   connectivityMode: ConnectivityMode;
   accessCode?: string;
   apiBaseUrl?: string;
+  signal?: AbortSignal;
   onlineTranslateFn?: typeof translateAndSuggestApi;
   offlineTranslateProvider?: OfflineTranslateProvider | null;
 }
@@ -283,6 +292,8 @@ export interface HybridTranslateParams {
 export async function translateAndSuggestHybrid(
   params: HybridTranslateParams
 ): Promise<HybridTranslateResult> {
+  throwIfAborted(params.signal);
+
   const route = resolveEffectiveRoute({
     isOnline: params.isOnline,
     connectivityMode: params.connectivityMode
@@ -321,9 +332,13 @@ export async function translateAndSuggestHybrid(
       history: params.history,
       conversationNote: params.conversationNote,
       accessCode: params.accessCode,
-      apiBaseUrl: params.apiBaseUrl
+      apiBaseUrl: params.apiBaseUrl,
+      signal: params.signal
     });
   } catch (err) {
+    if (params.signal?.aborted) {
+      throw err;
+    }
     if (
       params.connectivityMode === "auto" &&
       isNetworkUnreachableError(err) &&
@@ -344,6 +359,7 @@ export interface HybridToSinhalaParams {
   connectivityMode: ConnectivityMode;
   accessCode?: string;
   apiBaseUrl?: string;
+  signal?: AbortSignal;
   onlineToSinhalaFn?: typeof toSinhalaApi;
   offlineTranslateProvider?: OfflineTranslateProvider | null;
 }
@@ -351,6 +367,8 @@ export interface HybridToSinhalaParams {
 export async function toSinhalaHybrid(
   params: HybridToSinhalaParams
 ): Promise<ToSinhalaResponse> {
+  throwIfAborted(params.signal);
+
   const route = resolveEffectiveRoute({
     isOnline: params.isOnline,
     connectivityMode: params.connectivityMode
@@ -391,9 +409,13 @@ export async function toSinhalaHybrid(
       history: params.history,
       conversationNote: params.conversationNote,
       accessCode: params.accessCode,
-      apiBaseUrl: params.apiBaseUrl
+      apiBaseUrl: params.apiBaseUrl,
+      signal: params.signal
     });
   } catch (err) {
+    if (params.signal?.aborted) {
+      throw err;
+    }
     if (
       params.connectivityMode === "auto" &&
       isNetworkUnreachableError(err) &&

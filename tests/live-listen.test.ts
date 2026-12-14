@@ -531,6 +531,105 @@ describe("LiveTurnQueue pipelining and resilience", () => {
     }
   });
 
+  it("aborts in-flight /api/transcribe and /api/translate-and-suggest signals on dispose()", async () => {
+    const sttSignals: Array<AbortSignal | undefined> = [];
+    const translateSignals: Array<AbortSignal | undefined> = [];
+    const removed: string[] = [];
+    const errors: string[] = [];
+
+    // Part A: dispose while 2 STT calls are in flight
+    const sttTransport: LiveListenTransport = {
+      transcribe: vi.fn(
+        (_seg, signal) =>
+          new Promise<TranscribeResponse>((_resolve, reject) => {
+            sttSignals.push(signal);
+            signal?.addEventListener("abort", () => {
+              reject(signal.reason ?? new DOMException("Aborted", "AbortError"));
+            });
+          })
+      ),
+      translateAndSuggest: vi.fn()
+    };
+
+    let seq = 0;
+    const sttQueue = new LiveTurnQueue(
+      sttTransport,
+      {
+        getHistory: () => [],
+        getConversationNote: () => undefined,
+        createPlaceholderTurn: () => {},
+        updateTurnTranscribed: () => {},
+        updateTurnTranslated: () => {},
+        removeTurn: (id) => removed.push(id),
+        markTurnError: (_id, msg) => errors.push(msg),
+        onNonFatalError: (msg) => errors.push(msg)
+      },
+      { maxPending: 4, maxConcurrentStt: 2, makeTurnId: () => `s${++seq}` }
+    );
+
+    expect(sttQueue.enqueue(makeDummySegment())).toBe(true);
+    expect(sttQueue.enqueue(makeDummySegment())).toBe(true);
+    expect(sttSignals).toHaveLength(2);
+    expect(sttSignals[0]?.aborted).toBe(false);
+    expect(sttSignals[1]?.aborted).toBe(false);
+
+    sttQueue.dispose();
+    expect(sttSignals[0]?.aborted).toBe(true);
+    expect(sttSignals[1]?.aborted).toBe(true);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(removed).toEqual(["s1", "s2"]);
+    expect(errors).toEqual([]);
+    expect(sttTransport.translateAndSuggest).not.toHaveBeenCalled();
+
+    // Part B: dispose while translateAndSuggest is in flight
+    removed.length = 0;
+    const trTransport: LiveListenTransport = {
+      transcribe: vi.fn(async () => ({
+        text: "කොහෙද යන්නේ",
+        engine: "gemini-flash-audio",
+        latencyMs: 120
+      })),
+      translateAndSuggest: vi.fn(
+        ({ signal }) =>
+          new Promise<TranslateAndSuggestResponse>((_resolve, reject) => {
+            translateSignals.push(signal);
+            signal?.addEventListener("abort", () => {
+              reject(signal.reason ?? new DOMException("Aborted", "AbortError"));
+            });
+          })
+      )
+    };
+
+    const trQueue = new LiveTurnQueue(
+      trTransport,
+      {
+        getHistory: () => [],
+        getConversationNote: () => undefined,
+        createPlaceholderTurn: () => {},
+        updateTurnTranscribed: () => {},
+        updateTurnTranslated: () => {},
+        removeTurn: (id) => removed.push(id),
+        markTurnError: (_id, msg) => errors.push(msg),
+        onNonFatalError: (msg) => errors.push(msg)
+      },
+      { maxPending: 4, maxConcurrentStt: 2, makeTurnId: () => `tr${++seq}` }
+    );
+
+    expect(trQueue.enqueue(makeDummySegment())).toBe(true);
+    await vi.waitFor(() => {
+      expect(translateSignals).toHaveLength(1);
+    });
+    expect(translateSignals[0]?.aborted).toBe(false);
+
+    trQueue.dispose();
+    expect(translateSignals[0]?.aborted).toBe(true);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(removed).toEqual(["tr3"]);
+    expect(errors).toEqual([]);
+  });
+
   it("guards Live Listen startup/cancellation race and target-conversation history lookup in App.tsx", () => {
     const appSrc = fs.readFileSync(path.resolve("src/App.tsx"), "utf8");
     expect(appSrc).toContain("startingLiveRef");

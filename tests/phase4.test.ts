@@ -183,6 +183,10 @@ describe("Phase 4 haptics & PWA configuration", () => {
     expect(replySrc).toContain("mountedRef");
     expect(replySrc).toContain("requestIdRef");
     expect(replySrc).toContain("requestIdRef.current !== requestId");
+    expect(replySrc).toContain("abortControllerRef");
+    expect(replySrc).toContain("abortInFlight()");
+    expect(replySrc).toContain("onGenerateSinhala(trimmed, targetReg, controller?.signal)");
+    expect(replySrc).toContain("allowWhileBusy: true");
 
     const turnDetailSrc = await readFile(
       path.resolve("src/components/TurnDetailSheet.tsx"),
@@ -193,5 +197,10 @@ describe("Phase 4 haptics & PWA configuration", () => {
 
     const appSrc = await readFile(path.resolve("src/App.tsx"), "utf8");
     expect(appSrc).toContain("errorMessage={errorState?.message ?? null}");
+    expect(appSrc).toContain("activeRequestControllerRef");
+    expect(appSrc).toContain("busyTokenRef");
+    expect(appSrc).toContain("cancelConversationRequests()");
+    expect(appSrc).toContain("signal: controller?.signal");
+    expect(appSrc).toContain("controller?.abort()");
   });
 });

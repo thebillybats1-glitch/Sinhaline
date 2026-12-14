@@ -19,6 +19,7 @@ import { SettingsScreen } from "./components/SettingsScreen";
 import { TurnDetailSheet } from "./components/TurnDetailSheet";
 import {
   ApiClientError,
+  createAbortError,
   fetchHealth,
   warmupStt
 } from "./lib/api-client";
@@ -175,12 +176,15 @@ export function App() {
   );
   const [busyLabel, setBusyLabel] = useState<string | null>(null);
   const [errorState, setErrorState] = useState<AppErrorState | null>(null);
+  const [storageWarning, setStorageWarning] = useState<string | null>(null);
   const [rerecordTurnId, setRerecordTurnId] = useState<string | null>(null);
   const [inputMode, setInputMode] = useState<InputMode>("ptt");
   const [liveState, setLiveState] = useState<LiveListenState>(INITIAL_LIVE_STATE);
   const [offlineSttAvailable, setOfflineSttAvailable] = useState(false);
   const [offlineTranslateAvailable, setOfflineTranslateAvailable] = useState(false);
   const lastWarmupRef = useRef(0);
+  const activeRequestControllerRef = useRef<AbortController | null>(null);
+  const busyTokenRef = useRef(0);
   const liveSessionRef = useRef<LiveVadSession | null>(null);
   const liveQueueRef = useRef<LiveTurnQueue | null>(null);
   const startingLiveRef = useRef(false);
@@ -218,7 +222,17 @@ export function App() {
   }, [activeConversation.id, activeId]);
 
   useEffect(() => {
-    saveConversations(conversations);
+    const result = saveConversations(conversations);
+    if (!result.ok) {
+      setStorageWarning(
+        result.error ||
+          "Browser storage is full. New conversation turns may not be saved."
+      );
+    } else if (result.pruned) {
+      setStorageWarning(
+        "Storage limit reached — older conversation turns were trimmed to save recent history."
+      );
+    }
   }, [conversations]);
 
   useEffect(() => {
@@ -255,11 +269,23 @@ export function App() {
 
   useEffect(() => {
     if (effectiveRoute === "offline") return;
-    void fetchHealth({ apiBaseUrl: settings.apiBaseUrl })
-      .then((res) => setHealth(res))
+    const controller =
+      typeof AbortController !== "undefined" ? new AbortController() : null;
+    void fetchHealth({
+      apiBaseUrl: settings.apiBaseUrl,
+      signal: controller?.signal
+    })
+      .then((res) => {
+        if (!controller?.signal.aborted) {
+          setHealth(res);
+        }
+      })
       .catch(() => {
-        // Offline or dev server unavailable
+        // Offline, aborted, or dev server unavailable
       });
+    return () => {
+      controller?.abort();
+    };
   }, [effectiveRoute, settings.apiBaseUrl]);
 
   const requestSttWarmup = useCallback(() => {
@@ -319,6 +345,26 @@ export function App() {
     },
     [updateConversationById]
   );
+
+  const cancelConversationRequests = useCallback(() => {
+    const controller = activeRequestControllerRef.current;
+    activeRequestControllerRef.current = null;
+    if (controller) {
+      controller.abort(createAbortError("Conversation request cancelled"));
+    }
+    busyTokenRef.current += 1;
+    setBusyLabel(null);
+  }, []);
+
+  const startConversationRequest = useCallback(() => {
+    activeRequestControllerRef.current?.abort(
+      createAbortError("Superseded by newer request")
+    );
+    const controller =
+      typeof AbortController !== "undefined" ? new AbortController() : null;
+    activeRequestControllerRef.current = controller;
+    return controller;
+  }, []);
 
   const stopLiveListen = useCallback(
     async (opts?: { flush?: boolean; disposeQueue?: boolean }) => {
@@ -398,7 +444,7 @@ export function App() {
 
         const queue = new LiveTurnQueue(
           {
-            transcribe: async (segment) => {
+            transcribe: async (segment, signal) => {
               return transcribeHybrid({
                 blob: segment.blob,
                 mimeType: segment.mimeType,
@@ -406,10 +452,16 @@ export function App() {
                 isOnline: isOnlineRef.current,
                 connectivityMode: settingsRef.current.connectivityMode,
                 accessCode: settingsRef.current.accessCode,
-                apiBaseUrl: settingsRef.current.apiBaseUrl
+                apiBaseUrl: settingsRef.current.apiBaseUrl,
+                signal
               });
             },
-            translateAndSuggest: async ({ sinhalaText, history, conversationNote }) =>
+            translateAndSuggest: async ({
+              sinhalaText,
+              history,
+              conversationNote,
+              signal
+            }) =>
               translateAndSuggestHybrid({
                 sinhalaText,
                 history,
@@ -417,7 +469,8 @@ export function App() {
                 isOnline: isOnlineRef.current,
                 connectivityMode: settingsRef.current.connectivityMode,
                 accessCode: settingsRef.current.accessCode,
-                apiBaseUrl: settingsRef.current.apiBaseUrl
+                apiBaseUrl: settingsRef.current.apiBaseUrl,
+                signal
               })
           },
           {
@@ -679,9 +732,10 @@ export function App() {
 
   useEffect(() => {
     return () => {
+      cancelConversationRequests();
       void stopLiveListen({ flush: false, disposeQueue: true });
     };
-  }, [stopLiveListen]);
+  }, [cancelConversationRequests, stopLiveListen]);
 
   const processSinhalaTranscript = async (params: {
     sinhalaText: string;
@@ -691,9 +745,15 @@ export function App() {
     fallbackFrom?: string;
     fallbackReason?: string;
     replaceTurnId?: string;
+    targetConversationId?: string;
+    signal?: AbortSignal;
   }) => {
-    const targetConversation = activeConversationRef.current;
-    const targetConversationId = targetConversation.id;
+    const targetConversation =
+      (params.targetConversationId
+        ? conversationsRef.current.find((c) => c.id === params.targetConversationId)
+        : undefined) ?? activeConversationRef.current;
+    const targetConversationId =
+      params.targetConversationId ?? targetConversation.id;
     setBusyLabel("Translating...");
     const history = buildHistoryWindow(
       targetConversation.turns,
@@ -706,8 +766,11 @@ export function App() {
       isOnline: isOnlineRef.current,
       connectivityMode: settingsRef.current.connectivityMode,
       accessCode: settingsRef.current.accessCode,
-      apiBaseUrl: settingsRef.current.apiBaseUrl
+      apiBaseUrl: settingsRef.current.apiBaseUrl,
+      signal: params.signal
     });
+
+    if (params.signal?.aborted) return;
 
     const now = new Date().toISOString();
     if (params.replaceTurnId) {
@@ -772,8 +835,13 @@ export function App() {
     mimeType: string,
     durationMs: number
   ) => {
+    const controller = startConversationRequest();
+    const signal = controller?.signal;
+    const token = ++busyTokenRef.current;
+    const targetConversationId = activeConversationRef.current.id;
     setErrorState(null);
     const offlineReady = await isOfflineSttReady();
+    if (signal?.aborted) return;
     setOfflineSttAvailable(offlineReady);
 
     const currentSettings = settingsRef.current;
@@ -784,6 +852,9 @@ export function App() {
     });
 
     if (routeNow === "offline" && !offlineReady) {
+      if (activeRequestControllerRef.current === controller) {
+        activeRequestControllerRef.current = null;
+      }
       triggerHaptic("error");
       setErrorState({
         message:
@@ -803,7 +874,9 @@ export function App() {
         (!currentSettings.sttEngine && healthRef.current?.defaultEngine === "sinhaspeech-http"));
     const coldStartTimer = usingSinhaSpeech
       ? window.setTimeout(() => {
-          setBusyLabel("Waking up speech engine (first use can take ~20s)...");
+          if (!signal?.aborted && busyTokenRef.current === token) {
+            setBusyLabel("Waking up speech engine (first use can take ~20s)...");
+          }
         }, 6000)
       : undefined;
 
@@ -816,18 +889,19 @@ export function App() {
         connectivityMode: currentSettings.connectivityMode,
         preferredPttEngine: currentSettings.sttEngine || undefined,
         accessCode: currentSettings.accessCode,
-        apiBaseUrl: currentSettings.apiBaseUrl
+        apiBaseUrl: currentSettings.apiBaseUrl,
+        signal
       });
       if (coldStartTimer !== undefined) {
         window.clearTimeout(coldStartTimer);
       }
+      if (signal?.aborted) return;
 
       if (!stt.text.trim()) {
         triggerHaptic("error");
         setErrorState({
           message: "No clear speech was detected. Try speaking closer to the phone mic."
         });
-        setBusyLabel(null);
         return;
       }
 
@@ -841,24 +915,40 @@ export function App() {
         sttConfidence: stt.confidence,
         fallbackFrom: stt.fallbackFrom,
         fallbackReason: stt.fallbackReason,
-        replaceTurnId: targetReplaceId
+        replaceTurnId: targetReplaceId,
+        targetConversationId,
+        signal
       });
     } catch (err) {
+      if (signal?.aborted) return;
       triggerHaptic("error");
       setErrorState(toErrorState(err, "Translation failed."));
     } finally {
       if (coldStartTimer !== undefined) {
         window.clearTimeout(coldStartTimer);
       }
-      setBusyLabel(null);
+      if (activeRequestControllerRef.current === controller) {
+        activeRequestControllerRef.current = null;
+      }
+      if (busyTokenRef.current === token) {
+        setBusyLabel(null);
+      }
     }
   };
 
   const handleTypedSinhala = async (sinhalaText: string) => {
+    const controller = startConversationRequest();
+    const signal = controller?.signal;
+    const token = ++busyTokenRef.current;
+    const targetConversationId = activeConversationRef.current.id;
     setErrorState(null);
     const offlineTranslateReady = await isOfflineTranslateReady();
+    if (signal?.aborted) return;
     setOfflineTranslateAvailable(offlineTranslateReady);
     if (effectiveRoute === "offline" && !offlineTranslateReady) {
+      if (activeRequestControllerRef.current === controller) {
+        activeRequestControllerRef.current = null;
+      }
       setErrorState({
         message: "You are offline. Reconnect to translate new Sinhala text."
       });
@@ -867,12 +957,20 @@ export function App() {
     try {
       await processSinhalaTranscript({
         sinhalaText,
-        sttEngine: "manual-input"
+        sttEngine: "manual-input",
+        targetConversationId,
+        signal
       });
     } catch (err) {
+      if (signal?.aborted) return;
       setErrorState(toErrorState(err, "Translation failed."));
     } finally {
-      setBusyLabel(null);
+      if (activeRequestControllerRef.current === controller) {
+        activeRequestControllerRef.current = null;
+      }
+      if (busyTokenRef.current === token) {
+        setBusyLabel(null);
+      }
     }
   };
 
@@ -880,6 +978,9 @@ export function App() {
     turnId: string,
     editedSinhala: string
   ) => {
+    const controller = startConversationRequest();
+    const signal = controller?.signal;
+    const token = ++busyTokenRef.current;
     const targetConversation = activeConversationRef.current;
     const targetConversationId = targetConversation.id;
     setErrorState(null);
@@ -893,24 +994,95 @@ export function App() {
         isOnline: isOnlineRef.current,
         connectivityMode: settingsRef.current.connectivityMode,
         accessCode: settingsRef.current.accessCode,
-        apiBaseUrl: settingsRef.current.apiBaseUrl
+        apiBaseUrl: settingsRef.current.apiBaseUrl,
+        signal
       });
+      if (signal?.aborted) return;
+
+      const now = new Date().toISOString();
+      updateConversationById(targetConversationId, (conv) => ({
+        ...conv,
+        updatedAt: now,
+        turns: conv.turns.map((t) => {
+          if (t.id !== turnId) return t;
+          const didEditSinhala = editedSinhala.trim() !== t.sinhalaText.trim();
+          return {
+            ...t,
+            sinhalaText: editedSinhala,
+            englishText: translated.englishText,
+            translationEngine: translated.translationEngine,
+            isUncertain: translated.isUncertain,
+            uncertaintyNote: translated.uncertaintyNote,
+            userEdited: didEditSinhala ? true : t.userEdited,
+            originalSinhalaText: didEditSinhala
+              ? (t.originalSinhalaText ?? t.sinhalaText)
+              : t.originalSinhalaText,
+            status: "ready",
+            errorMessage: undefined
+          };
+        })
+      }));
+      if (activeConversationRef.current.id === targetConversationId) {
+        setSuggestedReplies(translated.suggestedReplies);
+      }
+      setSelectedTurn(null);
+    } catch (err) {
+      if (signal?.aborted) return;
+      setErrorState(toErrorState(err, "Re-translation failed."));
+    } finally {
+      if (activeRequestControllerRef.current === controller) {
+        activeRequestControllerRef.current = null;
+      }
+      if (busyTokenRef.current === token) {
+        setBusyLabel(null);
+      }
+    }
+  };
+
+  const handleRetryTurn = async (turn: Turn) => {
+    if (!turn.sinhalaText.trim()) return;
+    const controller = startConversationRequest();
+    const signal = controller?.signal;
+    const token = ++busyTokenRef.current;
+    const targetConversation = activeConversationRef.current;
+    const targetConversationId = targetConversation.id;
+    setErrorState(null);
+    setBusyLabel("Retrying translation...");
+    updateConversationById(targetConversationId, (conv) => ({
+      ...conv,
+      turns: conv.turns.map((t) =>
+        t.id === turn.id
+          ? { ...t, status: "translating", errorMessage: undefined }
+          : t
+      )
+    }));
+
+    try {
+      const history = buildHistoryWindow(targetConversation.turns, turn.id);
+      const translated = await translateAndSuggestHybrid({
+        sinhalaText: turn.sinhalaText,
+        history,
+        conversationNote: targetConversation.note,
+        isOnline: isOnlineRef.current,
+        connectivityMode: settingsRef.current.connectivityMode,
+        accessCode: settingsRef.current.accessCode,
+        apiBaseUrl: settingsRef.current.apiBaseUrl,
+        signal
+      });
+      if (signal?.aborted) return;
 
       const now = new Date().toISOString();
       updateConversationById(targetConversationId, (conv) => ({
         ...conv,
         updatedAt: now,
         turns: conv.turns.map((t) =>
-          t.id === turnId
+          t.id === turn.id
             ? {
                 ...t,
-                sinhalaText: editedSinhala,
                 englishText: translated.englishText,
                 translationEngine: translated.translationEngine,
                 isUncertain: translated.isUncertain,
                 uncertaintyNote: translated.uncertaintyNote,
-                userEdited: true,
-                originalSinhalaText: t.originalSinhalaText ?? t.sinhalaText,
                 status: "ready",
                 errorMessage: undefined
               }
@@ -920,18 +1092,45 @@ export function App() {
       if (activeConversationRef.current.id === targetConversationId) {
         setSuggestedReplies(translated.suggestedReplies);
       }
-      setSelectedTurn(null);
     } catch (err) {
-      setErrorState(toErrorState(err, "Re-translation failed."));
+      if (signal?.aborted) {
+        updateConversationById(targetConversationId, (conv) => ({
+          ...conv,
+          turns: conv.turns.map((t) =>
+            t.id === turn.id && t.status === "translating"
+              ? { ...t, status: "error", errorMessage: turn.errorMessage }
+              : t
+          )
+        }));
+        return;
+      }
+      const nextErr = toErrorState(err, "Retry translation failed.");
+      updateConversationById(targetConversationId, (conv) => ({
+        ...conv,
+        turns: conv.turns.map((t) =>
+          t.id === turn.id
+            ? { ...t, status: "error", errorMessage: nextErr.message }
+            : t
+        )
+      }));
+      triggerHaptic("error");
+      setErrorState(nextErr);
     } finally {
-      setBusyLabel(null);
+      if (activeRequestControllerRef.current === controller) {
+        activeRequestControllerRef.current = null;
+      }
+      if (busyTokenRef.current === token) {
+        setBusyLabel(null);
+      }
     }
   };
 
   const handleGenerateSinhalaReply = async (
     englishText: string,
-    register: ReplyRegister
+    register: ReplyRegister,
+    signal?: AbortSignal
   ) => {
+    const token = ++busyTokenRef.current;
     setErrorState(null);
     setBusyLabel("Translating reply...");
     try {
@@ -946,14 +1145,20 @@ export function App() {
         isOnline: isOnlineRef.current,
         connectivityMode: currentSettings.connectivityMode,
         accessCode: currentSettings.accessCode,
-        apiBaseUrl: currentSettings.apiBaseUrl
+        apiBaseUrl: currentSettings.apiBaseUrl,
+        signal
       });
     } catch (err) {
+      if (signal?.aborted) {
+        throw err;
+      }
       const nextErr = toErrorState(err, "Could not translate reply.");
       setErrorState(nextErr);
       throw err;
     } finally {
-      setBusyLabel(null);
+      if (busyTokenRef.current === token) {
+        setBusyLabel(null);
+      }
     }
   };
 
@@ -1007,6 +1212,7 @@ export function App() {
     note: string,
     presetId?: PresetId
   ) => {
+    cancelConversationRequests();
     void stopLiveListen({ flush: false, disposeQueue: true });
     const created = createConversation({
       title,
@@ -1022,6 +1228,7 @@ export function App() {
 
   const handleDeleteConversation = (id: string) => {
     if (activeId === id) {
+      cancelConversationRequests();
       void stopLiveListen({ flush: false, disposeQueue: true });
     }
     setConversations((prev) => {
@@ -1051,6 +1258,7 @@ export function App() {
   };
 
   const handleClearAll = () => {
+    cancelConversationRequests();
     void stopLiveListen({ flush: false, disposeQueue: true });
     clearAllAppData();
     const fresh = createConversation();
@@ -1061,6 +1269,7 @@ export function App() {
     setSuggestedReplies([]);
     setSelectedTurn(null);
     setErrorState(null);
+    setStorageWarning(null);
     setInputMode("ptt");
     setScreen("conversation");
   };
@@ -1069,7 +1278,24 @@ export function App() {
     health === null || health.availableEngines.includes("gemini-flash-audio");
 
   return (
-    <div className="mx-auto h-full w-full max-w-md bg-stone-50 shadow-sm sm:border-x sm:border-stone-200">
+    <div className="mx-auto flex h-full w-full max-w-md flex-col bg-stone-50 shadow-sm sm:border-x sm:border-stone-200">
+      {storageWarning && (
+        <div
+          role="status"
+          className="flex shrink-0 items-start justify-between gap-2 border-b border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-950"
+        >
+          <p className="leading-snug">{storageWarning}</p>
+          <button
+            type="button"
+            onClick={() => setStorageWarning(null)}
+            aria-label="Dismiss storage warning"
+            className="shrink-0 rounded px-1.5 py-0.5 font-semibold text-amber-800 hover:bg-amber-100"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
+      <div className="min-h-0 flex-1">
       {screen === "conversation" && (
         <ConversationScreen
           conversation={activeConversation}
@@ -1094,6 +1320,7 @@ export function App() {
             if (t.status === "transcribing" || t.status === "translating") return;
             setSelectedTurn(t);
           }}
+          onRetryTurn={(t) => void handleRetryTurn(t)}
           onDismissTurn={handleDismissErrorTurn}
           onSelectSuggestedReply={(chip) => {
             setErrorState(null);
@@ -1143,6 +1370,7 @@ export function App() {
           activeId={activeConversation.id}
           onSelectConversation={(id) => {
             if (id !== activeConversation.id) {
+              cancelConversationRequests();
               void stopLiveListen({ flush: false, disposeQueue: true });
             }
             setActiveId(id);
@@ -1192,6 +1420,7 @@ export function App() {
           }}
         />
       )}
+      </div>
     </div>
   );
 }

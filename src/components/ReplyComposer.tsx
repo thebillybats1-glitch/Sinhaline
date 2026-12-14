@@ -24,7 +24,8 @@ interface ReplyComposerProps {
   errorMessage: string | null;
   onGenerateSinhala: (
     englishText: string,
-    register: ReplyRegister
+    register: ReplyRegister,
+    signal?: AbortSignal
   ) => Promise<{ sinhalaText: string; singlishText: string; register: ReplyRegister }>;
   onAddToConversation: (params: {
     englishText: string;
@@ -62,6 +63,7 @@ export function ReplyComposer({
   >(new Map());
   const mountedRef = useRef(true);
   const requestIdRef = useRef(0);
+  const abortControllerRef = useRef<AbortController | null>(null);
   const [fullscreenCard, setFullscreenCard] = useState(false);
   const [isSpeaking, setIsSpeaking] = useState(false);
   const [ttsNotice, setTtsNotice] = useState<string | null>(null);
@@ -92,20 +94,32 @@ export function ReplyComposer({
     return subscribeVoicesChanged(syncVoice);
   }, []);
 
+  const abortInFlight = () => {
+    if (abortControllerRef.current) {
+      abortControllerRef.current.abort();
+      abortControllerRef.current = null;
+    }
+  };
+
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
       requestIdRef.current += 1;
+      abortInFlight();
       stopSpeaking();
     };
   }, []);
 
-  const handleGenerate = async (targetReg = register) => {
+  const handleGenerate = async (
+    targetReg = register,
+    opts?: { allowWhileBusy?: boolean }
+  ) => {
     const trimmed = englishText.trim();
-    if (!trimmed || busy) return;
+    if (!trimmed || (busy && !opts?.allowWhileBusy)) return;
     stopSpeaking();
     setIsSpeaking(false);
+    abortInFlight();
 
     const requestId = ++requestIdRef.current;
     const cacheKey = `${trimmed}\0${targetReg}`;
@@ -117,17 +131,29 @@ export function ReplyComposer({
       return;
     }
 
+    const controller =
+      typeof AbortController !== "undefined" ? new AbortController() : null;
+    abortControllerRef.current = controller;
+
     try {
-      const res = await onGenerateSinhala(trimmed, targetReg);
+      const res = await onGenerateSinhala(trimmed, targetReg, controller?.signal);
       replyCacheRef.current.set(cacheKey, res);
-      if (!mountedRef.current || requestIdRef.current !== requestId) {
+      if (
+        !mountedRef.current ||
+        controller?.signal.aborted ||
+        requestIdRef.current !== requestId
+      ) {
         return;
       }
       setSinhalaText(res.sinhalaText);
       setSinglishText(res.singlishText);
       setRegister(res.register);
     } catch {
-      /* error surfaced via App errorState */
+      /* error surfaced via App errorState (or ignored on abort) */
+    } finally {
+      if (abortControllerRef.current === controller) {
+        abortControllerRef.current = null;
+      }
     }
   };
 
@@ -136,7 +162,7 @@ export function ReplyComposer({
     setRegister(nextReg);
     if (englishText.trim()) {
       try {
-        await handleGenerate(nextReg);
+        await handleGenerate(nextReg, { allowWhileBusy: true });
       } catch {
         /* error surfaced via App errorState */
       }
@@ -249,6 +275,7 @@ export function ReplyComposer({
         <button
           type="button"
           onClick={() => {
+            abortInFlight();
             stopSpeaking();
             onBack();
           }}
@@ -276,6 +303,7 @@ export function ReplyComposer({
             value={englishText}
             onChange={(e) => {
               requestIdRef.current += 1;
+              abortInFlight();
               setEnglishText(e.target.value);
             }}
             placeholder="Type what you want to say in English..."
@@ -289,7 +317,6 @@ export function ReplyComposer({
                 <button
                   key={r.id}
                   type="button"
-                  disabled={busy}
                   onClick={() => void handleRegisterChange(r.id)}
                   className={`min-h-10 rounded-xl px-3 text-xs font-semibold transition ${
                     register === r.id

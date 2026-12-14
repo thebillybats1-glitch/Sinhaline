@@ -45,28 +45,113 @@ export function createConversation(params?: {
   };
 }
 
+export interface SaveConversationsResult {
+  ok: boolean;
+  pruned?: boolean;
+  error?: string;
+}
+
+function isQuotaExceededError(err: unknown): boolean {
+  if (!err || typeof err !== "object") return false;
+  const maybe = err as { name?: unknown; code?: unknown; message?: unknown };
+  if (maybe.name === "QuotaExceededError") return true;
+  if (maybe.code === 22 || maybe.code === 1014) return true;
+  if (typeof maybe.message === "string" && /quota/i.test(maybe.message)) {
+    return true;
+  }
+  return false;
+}
+
 export function loadConversations(): Conversation[] {
   try {
     const raw = localStorage.getItem(CONVERSATIONS_KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw) as Conversation[];
     if (!Array.isArray(parsed)) return [];
-    return [...parsed].sort((a, b) =>
-      b.updatedAt.localeCompare(a.updatedAt)
-    );
+    return [...parsed]
+      .map((conv) => ({
+        ...conv,
+        turns: Array.isArray(conv.turns)
+          ? conv.turns.map((turn) =>
+              turn.status === "transcribing" || turn.status === "translating"
+                ? {
+                    ...turn,
+                    status: "error" as const,
+                    errorMessage:
+                      turn.errorMessage || "Interrupted before completion"
+                  }
+                : turn
+            )
+          : []
+      }))
+      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
   } catch {
     return [];
   }
 }
 
-export function saveConversations(conversations: Conversation[]): void {
+export function saveConversations(
+  conversations: Conversation[]
+): SaveConversationsResult {
+  const working = [...conversations]
+    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+    .map((conv) => ({
+      ...conv,
+      turns: [...conv.turns]
+    }));
+
   try {
-    const sorted = [...conversations].sort((a, b) =>
-      b.updatedAt.localeCompare(a.updatedAt)
-    );
-    localStorage.setItem(CONVERSATIONS_KEY, JSON.stringify(sorted));
-  } catch {
-    // ignore quota errors gracefully
+    localStorage.setItem(CONVERSATIONS_KEY, JSON.stringify(working));
+    return { ok: true };
+  } catch (initialErr) {
+    if (!isQuotaExceededError(initialErr)) {
+      return {
+        ok: false,
+        error:
+          initialErr instanceof Error
+            ? initialErr.message
+            : "Could not save conversations to storage."
+      };
+    }
+
+    while (working.length > 0) {
+      if (working.length > 1) {
+        const oldest = working[working.length - 1]!;
+        if (oldest.turns.length > 0) {
+          oldest.turns.shift();
+        } else {
+          working.pop();
+        }
+      } else {
+        const newest = working[0]!;
+        if (newest.turns.length > 1) {
+          newest.turns.shift();
+        } else {
+          break;
+        }
+      }
+
+      try {
+        localStorage.setItem(CONVERSATIONS_KEY, JSON.stringify(working));
+        return { ok: true, pruned: true };
+      } catch (retryErr) {
+        if (!isQuotaExceededError(retryErr)) {
+          return {
+            ok: false,
+            error:
+              retryErr instanceof Error
+                ? retryErr.message
+                : "Could not save conversations to storage."
+          };
+        }
+      }
+    }
+
+    return {
+      ok: false,
+      error:
+        "Browser storage quota exceeded. Could not save conversation history."
+    };
   }
 }
 

@@ -9,6 +9,7 @@ import {
   Mic,
   Pause,
   Play,
+  RotateCcw,
   Settings,
   ShieldCheck,
   Sparkles,
@@ -50,6 +51,7 @@ interface ConversationScreenProps {
   onOpenSettings: () => void;
   onApplyPreset: (presetId: PresetId) => void;
   onSelectTurn: (turn: Turn) => void;
+  onRetryTurn?: (turn: Turn) => void;
   onDismissTurn: (turnId: string) => void;
   onSelectSuggestedReply: (reply: SuggestedReply) => void;
   onOpenCustomReply: () => void;
@@ -93,6 +95,7 @@ export function ConversationScreen({
   onOpenSettings,
   onApplyPreset,
   onSelectTurn,
+  onRetryTurn,
   onDismissTurn,
   onSelectSuggestedReply,
   onOpenCustomReply,
@@ -439,11 +442,23 @@ export function ConversationScreen({
               key={turn.id}
               className={`flex ${isThem ? "justify-start" : "justify-end"}`}
             >
-              <button
-                type="button"
-                onClick={() => onSelectTurn(turn)}
-                disabled={isTranslating}
-                className={`max-w-[88%] rounded-2xl px-3.5 py-2.5 text-left shadow-xs transition active:scale-[0.99] disabled:active:scale-100 ${
+              <div
+                role="button"
+                tabIndex={isTranslating ? -1 : 0}
+                aria-disabled={isTranslating || undefined}
+                onClick={() => {
+                  if (!isTranslating) onSelectTurn(turn);
+                }}
+                onKeyDown={(e) => {
+                  if (isTranslating) return;
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    onSelectTurn(turn);
+                  }
+                }}
+                className={`max-w-[88%] rounded-2xl px-3.5 py-2.5 text-left shadow-xs transition ${
+                  isTranslating ? "cursor-default" : "cursor-pointer active:scale-[0.99]"
+                } ${
                   isThem
                     ? "rounded-tl-sm border border-stone-200 bg-white text-stone-900"
                     : "rounded-tr-sm bg-teal-700 text-white"
@@ -513,9 +528,25 @@ export function ConversationScreen({
                         <span>Translating to English...</span>
                       </div>
                     ) : isError ? (
-                      <p className="mt-1.5 border-t border-rose-100 pt-1.5 text-xs text-rose-700">
-                        {turn.errorMessage || "Translation failed — tap to retry."}
-                      </p>
+                      <div className="mt-1.5 flex items-center justify-between gap-2 border-t border-rose-100 pt-1.5 text-xs text-rose-700">
+                        <p className="flex-1">
+                          {turn.errorMessage || "Translation failed — tap to retry."}
+                        </p>
+                        {isThem && isError && turn.sinhalaText && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onRetryTurn?.(turn);
+                            }}
+                            disabled={Boolean(busyLabel)}
+                            className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1 text-xs font-semibold text-rose-800 hover:bg-rose-100 active:bg-rose-200 disabled:opacity-50"
+                          >
+                            <RotateCcw className="h-3 w-3" />
+                            <span>Retry</span>
+                          </button>
+                        )}
+                      </div>
                     ) : (
                       <p
                         className="mt-1.5 whitespace-pre-line border-t border-stone-100 pt-1.5 font-medium leading-snug text-stone-800"
@@ -529,7 +560,7 @@ export function ConversationScreen({
                         {turn.uncertaintyNote}
                       </p>
                     )}
-                    {!isTranslating && (
+                    {!isTranslating && !isError && (
                       <p className="mt-1 text-[10px] text-stone-400">
                         Tap to edit Sinhala or re-record
                       </p>
@@ -556,7 +587,7 @@ export function ConversationScreen({
                     )}
                   </>
                 )}
-              </button>
+              </div>
             </div>
           );
         })}
