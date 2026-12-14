@@ -183,6 +183,9 @@ export function App() {
   const lastWarmupRef = useRef(0);
   const liveSessionRef = useRef<LiveVadSession | null>(null);
   const liveQueueRef = useRef<LiveTurnQueue | null>(null);
+  const startingLiveRef = useRef(false);
+  const liveStartSeqRef = useRef(0);
+  const liveStartupPromiseRef = useRef<Promise<void> | null>(null);
   const { canInstall, isInstalled, promptInstall } = usePwaInstall();
 
   const activeConversation = useMemo(() => {
@@ -197,6 +200,8 @@ export function App() {
   });
 
   // Keep refs synchronized so async Live Listen queue callbacks never read stale closures
+  const conversationsRef = useRef<Conversation[]>(conversations);
+  conversationsRef.current = conversations;
   const activeConversationRef = useRef<Conversation>(activeConversation);
   activeConversationRef.current = activeConversation;
   const settingsRef = useRef<AppSettings>(settings);
@@ -292,14 +297,18 @@ export function App() {
       if (activeConversationRef.current.id === targetId) {
         const nextConv = updater(activeConversationRef.current);
         activeConversationRef.current = nextConv;
-        setConversations((prevList) =>
-          prevList.map((c) => (c.id === targetId ? nextConv : c))
-        );
+        setConversations((prevList) => {
+          const nextList = prevList.map((c) => (c.id === targetId ? nextConv : c));
+          conversationsRef.current = nextList;
+          return nextList;
+        });
         return;
       }
-      setConversations((prevList) =>
-        prevList.map((c) => (c.id === targetId ? updater(c) : c))
-      );
+      setConversations((prevList) => {
+        const nextList = prevList.map((c) => (c.id === targetId ? updater(c) : c));
+        conversationsRef.current = nextList;
+        return nextList;
+      });
     },
     []
   );
@@ -313,10 +322,12 @@ export function App() {
 
   const stopLiveListen = useCallback(
     async (opts?: { flush?: boolean; disposeQueue?: boolean }) => {
+      liveStartSeqRef.current += 1;
+      startingLiveRef.current = false;
       const session = liveSessionRef.current;
       liveSessionRef.current = null;
       if (session) {
-        await session.stop({ flush: opts?.flush ?? true });
+        await session.stop({ flush: opts?.flush ?? true }).catch(() => {});
       }
       if (opts?.disposeQueue && liveQueueRef.current) {
         liveQueueRef.current.dispose();
@@ -331,222 +342,271 @@ export function App() {
   );
 
   const startLiveListen = useCallback(async () => {
-    if (liveSessionRef.current) return;
+    if (liveSessionRef.current || startingLiveRef.current) return;
+    startingLiveRef.current = true;
+    const startSeq = ++liveStartSeqRef.current;
+    const prevStartup = liveStartupPromiseRef.current;
     setErrorState(null);
 
-    const routeNow = resolveEffectiveRoute({
-      isOnline: isOnlineRef.current,
-      connectivityMode: settingsRef.current.connectivityMode
-    });
-    const offlineReady = await isOfflineSttReady();
-    setOfflineSttAvailable(offlineReady);
-
-    if (routeNow === "offline" && !offlineReady) {
-      triggerHaptic("error");
-      setErrorState({
-        message:
-          "You are offline and no on-device Whisper model is loaded yet. Reconnect or load an offline model in Settings."
-      });
-      return;
-    }
-
-    if (
-      routeNow === "online" &&
-      healthRef.current &&
-      !healthRef.current.availableEngines.includes("gemini-flash-audio") &&
-      !offlineReady
-    ) {
-      triggerHaptic("error");
-      setErrorState({
-        message: "Live Listen requires gemini-flash-audio (GEMINI_API_KEY) on the server."
-      });
-      return;
-    }
-
-    // Live Listen routes directly to gemini-flash-audio when online (does NOT warm up Modal T4)
-    // and to on-device Whisper when offline.
-    setLiveState((prev) => ({ ...prev, starting: true }));
-
-    const targetConversationId = activeConversationRef.current.id;
-
-    const mutateTargetConversation = (updater: (prev: Conversation) => Conversation) => {
-      updateConversationById(targetConversationId, updater);
-    };
-
-    const queue = new LiveTurnQueue(
-      {
-        transcribe: async (segment) => {
-          return transcribeHybrid({
-            blob: segment.blob,
-            mimeType: segment.mimeType,
-            mode: "live",
-            isOnline: isOnlineRef.current,
-            connectivityMode: settingsRef.current.connectivityMode,
-            accessCode: settingsRef.current.accessCode,
-            apiBaseUrl: settingsRef.current.apiBaseUrl
-          });
-        },
-        translateAndSuggest: async ({ sinhalaText, history, conversationNote }) =>
-          translateAndSuggestHybrid({
-            sinhalaText,
-            history,
-            conversationNote,
-            isOnline: isOnlineRef.current,
-            connectivityMode: settingsRef.current.connectivityMode,
-            accessCode: settingsRef.current.accessCode,
-            apiBaseUrl: settingsRef.current.apiBaseUrl
-          })
-      },
-      {
-        getHistory: (excludeTurnId) =>
-          buildHistoryWindow(activeConversationRef.current.turns, excludeTurnId),
-        getConversationNote: () => activeConversationRef.current.note,
-        createPlaceholderTurn: ({ id, audioMs }) => {
-          const now = new Date().toISOString();
-          const placeholder: Turn = {
-            id,
-            speaker: "them",
-            createdAt: now,
-            audioMs,
-            sinhalaText: "",
-            englishText: "",
-            status: "transcribing",
-            captureMode: "live"
-          };
-          mutateTargetConversation((conv) => ({
-            ...conv,
-            updatedAt: now,
-            turns: [...conv.turns, placeholder]
-          }));
-        },
-        updateTurnTranscribed: (turnId, stt) => {
-          const now = new Date().toISOString();
-          mutateTargetConversation((conv) => ({
-            ...conv,
-            updatedAt: now,
-            turns: conv.turns.map((t) =>
-              t.id === turnId
-                ? {
-                    ...t,
-                    sinhalaText: stt.text,
-                    originalSinhalaText: stt.text,
-                    sttEngine: stt.engine,
-                    sttConfidence: stt.confidence,
-                    fallbackFrom: stt.fallbackFrom,
-                    fallbackReason: stt.fallbackReason,
-                    status: "translating"
-                  }
-                : t
-            )
-          }));
-        },
-        updateTurnTranslated: (turnId, translated) => {
-          const now = new Date().toISOString();
-          const translationEngine = (
-            translated as { translationEngine?: string }
-          ).translationEngine;
-          mutateTargetConversation((conv) => ({
-            ...conv,
-            updatedAt: now,
-            turns: conv.turns.map((t) =>
-              t.id === turnId
-                ? {
-                    ...t,
-                    englishText: translated.englishText,
-                    translationEngine,
-                    isUncertain: translated.isUncertain,
-                    uncertaintyNote: translated.uncertaintyNote,
-                    status: "ready"
-                  }
-                : t
-            )
-          }));
-          if (activeConversationRef.current.id === targetConversationId) {
-            setSuggestedReplies(translated.suggestedReplies);
-          }
-        },
-        removeTurn: (turnId) => {
-          mutateTargetConversation((conv) => ({
-            ...conv,
-            turns: conv.turns.filter((t) => t.id !== turnId)
-          }));
-        },
-        markTurnError: (turnId, message) => {
-          mutateTargetConversation((conv) => ({
-            ...conv,
-            turns: conv.turns.map((t) =>
-              t.id === turnId
-                ? {
-                    ...t,
-                    status: "error",
-                    errorMessage: message
-                  }
-                : t
-            )
-          }));
-        },
-        onPendingCountChange: (pendingCount) => {
-          setLiveState((prev) => ({ ...prev, pendingCount }));
-        },
-        onAuthError: (message) => {
-          triggerHaptic("error");
-          setErrorState({ message, isAuthError: true });
-          void stopLiveListen({ flush: false, disposeQueue: true });
-        },
-        onNonFatalError: (message) => {
-          setErrorState({ message });
+    let startupTask: Promise<void> | null = null;
+    startupTask = (async () => {
+      try {
+        if (prevStartup) {
+          await prevStartup.catch(() => {});
+          if (liveStartSeqRef.current !== startSeq) return;
         }
-      },
-      {
-        maxPending: 4,
-        maxConcurrentStt: 2,
-        makeTurnId,
-        isAuthError: (err) => err instanceof ApiClientError && err.status === 401
-      }
-    );
 
-    liveQueueRef.current = queue;
+        const routeNow = resolveEffectiveRoute({
+          isOnline: isOnlineRef.current,
+          connectivityMode: settingsRef.current.connectivityMode
+        });
+        const offlineReady = await isOfflineSttReady();
+        if (liveStartSeqRef.current !== startSeq) return;
+        setOfflineSttAvailable(offlineReady);
 
-    try {
-      const session = await startLiveVadSession({
-        sensitivity: settingsRef.current.vadSensitivity,
-        onSegment: (segment) => {
-          queue.enqueue(segment);
-        },
-        onTelemetry: (telemetry) => {
+        if (routeNow === "offline" && !offlineReady) {
+          triggerHaptic("error");
+          setErrorState({
+            message:
+              "You are offline and no on-device Whisper model is loaded yet. Reconnect or load an offline model in Settings."
+          });
+          return;
+        }
+
+        if (
+          routeNow === "online" &&
+          healthRef.current &&
+          !healthRef.current.availableEngines.includes("gemini-flash-audio") &&
+          !offlineReady
+        ) {
+          triggerHaptic("error");
+          setErrorState({
+            message: "Live Listen requires gemini-flash-audio (GEMINI_API_KEY) on the server."
+          });
+          return;
+        }
+
+        // Live Listen routes directly to gemini-flash-audio when online (does NOT warm up Modal T4)
+        // and to on-device Whisper when offline.
+        setLiveState((prev) => ({ ...prev, starting: true }));
+
+        const targetConversationId = activeConversationRef.current.id;
+
+        const mutateTargetConversation = (updater: (prev: Conversation) => Conversation) => {
+          updateConversationById(targetConversationId, updater);
+        };
+
+        const queue = new LiveTurnQueue(
+          {
+            transcribe: async (segment) => {
+              return transcribeHybrid({
+                blob: segment.blob,
+                mimeType: segment.mimeType,
+                mode: "live",
+                isOnline: isOnlineRef.current,
+                connectivityMode: settingsRef.current.connectivityMode,
+                accessCode: settingsRef.current.accessCode,
+                apiBaseUrl: settingsRef.current.apiBaseUrl
+              });
+            },
+            translateAndSuggest: async ({ sinhalaText, history, conversationNote }) =>
+              translateAndSuggestHybrid({
+                sinhalaText,
+                history,
+                conversationNote,
+                isOnline: isOnlineRef.current,
+                connectivityMode: settingsRef.current.connectivityMode,
+                accessCode: settingsRef.current.accessCode,
+                apiBaseUrl: settingsRef.current.apiBaseUrl
+              })
+          },
+          {
+            getHistory: (excludeTurnId) => {
+              const targetConv = conversationsRef.current.find(
+                (c) => c.id === targetConversationId
+              );
+              return buildHistoryWindow(targetConv?.turns ?? [], excludeTurnId);
+            },
+            getConversationNote: () =>
+              conversationsRef.current.find((c) => c.id === targetConversationId)?.note,
+            createPlaceholderTurn: ({ id, audioMs }) => {
+              const now = new Date().toISOString();
+              const placeholder: Turn = {
+                id,
+                speaker: "them",
+                createdAt: now,
+                audioMs,
+                sinhalaText: "",
+                englishText: "",
+                status: "transcribing",
+                captureMode: "live"
+              };
+              mutateTargetConversation((conv) => ({
+                ...conv,
+                updatedAt: now,
+                turns: [...conv.turns, placeholder]
+              }));
+            },
+            updateTurnTranscribed: (turnId, stt) => {
+              const now = new Date().toISOString();
+              mutateTargetConversation((conv) => ({
+                ...conv,
+                updatedAt: now,
+                turns: conv.turns.map((t) =>
+                  t.id === turnId
+                    ? {
+                        ...t,
+                        sinhalaText: stt.text,
+                        originalSinhalaText: stt.text,
+                        sttEngine: stt.engine,
+                        sttConfidence: stt.confidence,
+                        fallbackFrom: stt.fallbackFrom,
+                        fallbackReason: stt.fallbackReason,
+                        status: "translating"
+                      }
+                    : t
+                )
+              }));
+            },
+            updateTurnTranslated: (turnId, translated) => {
+              const now = new Date().toISOString();
+              const translationEngine = (
+                translated as { translationEngine?: string }
+              ).translationEngine;
+              mutateTargetConversation((conv) => ({
+                ...conv,
+                updatedAt: now,
+                turns: conv.turns.map((t) =>
+                  t.id === turnId
+                    ? {
+                        ...t,
+                        englishText: translated.englishText,
+                        translationEngine,
+                        isUncertain: translated.isUncertain,
+                        uncertaintyNote: translated.uncertaintyNote,
+                        status: "ready"
+                      }
+                    : t
+                )
+              }));
+              if (activeConversationRef.current.id === targetConversationId) {
+                setSuggestedReplies(translated.suggestedReplies);
+              }
+            },
+            removeTurn: (turnId) => {
+              mutateTargetConversation((conv) => ({
+                ...conv,
+                turns: conv.turns.filter((t) => t.id !== turnId)
+              }));
+            },
+            markTurnError: (turnId, message) => {
+              mutateTargetConversation((conv) => ({
+                ...conv,
+                turns: conv.turns.map((t) =>
+                  t.id === turnId
+                    ? {
+                        ...t,
+                        status: "error",
+                        errorMessage: message
+                      }
+                    : t
+                )
+              }));
+            },
+            onPendingCountChange: (pendingCount) => {
+              if (liveQueueRef.current !== queue) return;
+              setLiveState((prev) => ({ ...prev, pendingCount }));
+            },
+            onAuthError: (message) => {
+              if (liveQueueRef.current !== queue) return;
+              triggerHaptic("error");
+              setErrorState({ message, isAuthError: true });
+              void stopLiveListen({ flush: false, disposeQueue: true });
+            },
+            onNonFatalError: (message) => {
+              if (liveQueueRef.current !== queue) return;
+              setErrorState({ message });
+            }
+          },
+          {
+            maxPending: 4,
+            maxConcurrentStt: 2,
+            makeTurnId,
+            isAuthError: (err) => err instanceof ApiClientError && err.status === 401
+          }
+        );
+
+        liveQueueRef.current = queue;
+
+        try {
+          const session = await startLiveVadSession({
+            sensitivity: settingsRef.current.vadSensitivity,
+            onSegment: (segment) => {
+              if (liveStartSeqRef.current !== startSeq) return;
+              queue.enqueue(segment);
+            },
+            onTelemetry: (telemetry) => {
+              if (liveStartSeqRef.current !== startSeq) return;
+              setLiveState((prev) => ({
+                ...prev,
+                level: telemetry.level,
+                isSpeaking: telemetry.isSpeaking,
+                mutedByTts: telemetry.mutedByTts,
+                activeSpeechMs: telemetry.activeSpeechMs,
+                vadBackend: telemetry.backend
+              }));
+            },
+            onError: (message) => {
+              if (liveStartSeqRef.current !== startSeq) return;
+              triggerHaptic("error");
+              setErrorState({ message });
+              void stopLiveListen({ flush: false });
+            }
+          });
+
+          if (liveStartSeqRef.current !== startSeq) {
+            queue.dispose();
+            if (liveQueueRef.current === queue) {
+              liveQueueRef.current = null;
+            }
+            await session.stop({ flush: false }).catch(() => {});
+            return;
+          }
+
+          liveSessionRef.current = session;
+          triggerHaptic("start");
           setLiveState((prev) => ({
             ...prev,
-            level: telemetry.level,
-            isSpeaking: telemetry.isSpeaking,
-            mutedByTts: telemetry.mutedByTts,
-            activeSpeechMs: telemetry.activeSpeechMs,
-            vadBackend: telemetry.backend
+            active: true,
+            paused: false,
+            starting: false,
+            vadBackend: session.backend
           }));
-        },
-        onError: (message) => {
+        } catch (err) {
+          queue.dispose();
+          if (liveQueueRef.current === queue) {
+            liveQueueRef.current = null;
+          }
+          if (liveStartSeqRef.current !== startSeq) {
+            return;
+          }
           triggerHaptic("error");
-          setErrorState({ message });
-          void stopLiveListen({ flush: false });
+          setLiveState(INITIAL_LIVE_STATE);
+          setErrorState(toErrorState(err, "Could not start Live Listen."));
         }
-      });
+      } finally {
+        if (liveStartSeqRef.current === startSeq) {
+          startingLiveRef.current = false;
+        }
+        if (liveStartupPromiseRef.current === startupTask) {
+          liveStartupPromiseRef.current = null;
+        }
+      }
+    })();
 
-      liveSessionRef.current = session;
-      triggerHaptic("start");
-      setLiveState((prev) => ({
-        ...prev,
-        active: true,
-        paused: false,
-        starting: false,
-        vadBackend: session.backend
-      }));
-    } catch (err) {
-      queue.dispose();
-      liveQueueRef.current = null;
-      triggerHaptic("error");
-      setLiveState(INITIAL_LIVE_STATE);
-      setErrorState(toErrorState(err, "Could not start Live Listen."));
-    }
-  }, [stopLiveListen]);
+    liveStartupPromiseRef.current = startupTask;
+    await startupTask;
+  }, [stopLiveListen, updateConversationById]);
 
   const toggleLivePause = useCallback(() => {
     const session = liveSessionRef.current;
@@ -574,7 +634,7 @@ export function App() {
     (nextMode: InputMode) => {
       if (nextMode === "live") {
         setRerecordTurnId(null);
-      } else if (liveSessionRef.current) {
+      } else if (liveSessionRef.current || startingLiveRef.current) {
         void stopLiveListen({ flush: true });
       }
       setInputMode(nextMode);
@@ -584,14 +644,21 @@ export function App() {
 
   // Stop Live Listen when going offline ONLY if no on-device offline STT model is ready
   useEffect(() => {
-    if (effectiveRoute === "offline" && !offlineSttAvailable && liveSessionRef.current) {
+    if (
+      effectiveRoute === "offline" &&
+      !offlineSttAvailable &&
+      (liveSessionRef.current || startingLiveRef.current)
+    ) {
       void stopLiveListen({ flush: false });
     }
   }, [effectiveRoute, offlineSttAvailable, stopLiveListen]);
 
   useEffect(() => {
     const onVisibility = () => {
-      if (document.visibilityState === "hidden" && liveSessionRef.current) {
+      if (
+        document.visibilityState === "hidden" &&
+        (liveSessionRef.current || startingLiveRef.current)
+      ) {
         void stopLiveListen({ flush: true });
       }
     };
@@ -602,7 +669,10 @@ export function App() {
   }, [stopLiveListen]);
 
   useEffect(() => {
-    if (screen !== "conversation" && liveSessionRef.current) {
+    if (
+      screen !== "conversation" &&
+      (liveSessionRef.current || startingLiveRef.current)
+    ) {
       void stopLiveListen({ flush: true });
     }
   }, [screen, stopLiveListen]);
@@ -706,7 +776,14 @@ export function App() {
     const offlineReady = await isOfflineSttReady();
     setOfflineSttAvailable(offlineReady);
 
-    if (effectiveRoute === "offline" && !offlineReady) {
+    const currentSettings = settingsRef.current;
+    const currentOnline = isOnlineRef.current;
+    const routeNow = resolveEffectiveRoute({
+      isOnline: currentOnline,
+      connectivityMode: currentSettings.connectivityMode
+    });
+
+    if (routeNow === "offline" && !offlineReady) {
       triggerHaptic("error");
       setErrorState({
         message:
@@ -716,14 +793,14 @@ export function App() {
     }
 
     setBusyLabel(
-      effectiveRoute === "offline"
+      routeNow === "offline"
         ? "Transcribing on device..."
         : "Transcribing Sinhala..."
     );
     const usingSinhaSpeech =
-      effectiveRoute === "online" &&
-      (settings.sttEngine === "sinhaspeech-http" ||
-        (!settings.sttEngine && health?.defaultEngine === "sinhaspeech-http"));
+      routeNow === "online" &&
+      (currentSettings.sttEngine === "sinhaspeech-http" ||
+        (!currentSettings.sttEngine && healthRef.current?.defaultEngine === "sinhaspeech-http"));
     const coldStartTimer = usingSinhaSpeech
       ? window.setTimeout(() => {
           setBusyLabel("Waking up speech engine (first use can take ~20s)...");
@@ -735,11 +812,11 @@ export function App() {
         blob,
         mimeType,
         mode: "ptt",
-        isOnline,
-        connectivityMode: settings.connectivityMode,
-        preferredPttEngine: settings.sttEngine || undefined,
-        accessCode: settings.accessCode,
-        apiBaseUrl: settings.apiBaseUrl
+        isOnline: currentOnline,
+        connectivityMode: currentSettings.connectivityMode,
+        preferredPttEngine: currentSettings.sttEngine || undefined,
+        accessCode: currentSettings.accessCode,
+        apiBaseUrl: currentSettings.apiBaseUrl
       });
       if (coldStartTimer !== undefined) {
         window.clearTimeout(coldStartTimer);
@@ -858,16 +935,18 @@ export function App() {
     setErrorState(null);
     setBusyLabel("Translating reply...");
     try {
-      const history = buildHistoryWindow(activeConversation.turns);
+      const currentConversation = activeConversationRef.current;
+      const currentSettings = settingsRef.current;
+      const history = buildHistoryWindow(currentConversation.turns);
       return await toSinhalaHybrid({
         englishText,
         register,
         history,
-        conversationNote: activeConversation.note,
-        isOnline,
-        connectivityMode: settings.connectivityMode,
-        accessCode: settings.accessCode,
-        apiBaseUrl: settings.apiBaseUrl
+        conversationNote: currentConversation.note,
+        isOnline: isOnlineRef.current,
+        connectivityMode: currentSettings.connectivityMode,
+        accessCode: currentSettings.accessCode,
+        apiBaseUrl: currentSettings.apiBaseUrl
       });
     } catch (err) {
       const nextErr = toErrorState(err, "Could not translate reply.");
@@ -1096,11 +1175,16 @@ export function App() {
         <TurnDetailSheet
           turn={selectedTurn}
           busy={Boolean(busyLabel)}
-          onClose={() => setSelectedTurn(null)}
+          errorMessage={errorState?.message ?? null}
+          onClose={() => {
+            setSelectedTurn(null);
+            setErrorState(null);
+          }}
           onSaveAndRetranslate={handleEditAndRetranslate}
           onStartRerecord={(turnId) => {
             setSelectedTurn(null);
-            if (liveSessionRef.current) {
+            setErrorState(null);
+            if (liveSessionRef.current || startingLiveRef.current) {
               void stopLiveListen({ flush: false });
             }
             setInputMode("ptt");

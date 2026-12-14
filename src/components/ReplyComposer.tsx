@@ -60,6 +60,8 @@ export function ReplyComposer({
   const replyCacheRef = useRef<
     Map<string, { sinhalaText: string; singlishText: string; register: ReplyRegister }>
   >(new Map());
+  const mountedRef = useRef(true);
+  const requestIdRef = useRef(0);
   const [fullscreenCard, setFullscreenCard] = useState(false);
   const [isSpeaking, setIsSpeaking] = useState(false);
   const [ttsNotice, setTtsNotice] = useState<string | null>(null);
@@ -91,7 +93,10 @@ export function ReplyComposer({
   }, []);
 
   useEffect(() => {
+    mountedRef.current = true;
     return () => {
+      mountedRef.current = false;
+      requestIdRef.current += 1;
       stopSpeaking();
     };
   }, []);
@@ -102,6 +107,7 @@ export function ReplyComposer({
     stopSpeaking();
     setIsSpeaking(false);
 
+    const requestId = ++requestIdRef.current;
     const cacheKey = `${trimmed}\0${targetReg}`;
     const cached = replyCacheRef.current.get(cacheKey);
     if (cached) {
@@ -114,6 +120,9 @@ export function ReplyComposer({
     try {
       const res = await onGenerateSinhala(trimmed, targetReg);
       replyCacheRef.current.set(cacheKey, res);
+      if (!mountedRef.current || requestIdRef.current !== requestId) {
+        return;
+      }
       setSinhalaText(res.sinhalaText);
       setSinglishText(res.singlishText);
       setRegister(res.register);
@@ -142,8 +151,12 @@ export function ReplyComposer({
     }
 
     const res = speakSinhala(sinhalaText, {
-      onEnd: () => setIsSpeaking(false),
-      onError: () => setIsSpeaking(false)
+      onEnd: () => {
+        if (mountedRef.current) setIsSpeaking(false);
+      },
+      onError: () => {
+        if (mountedRef.current) setIsSpeaking(false);
+      }
     });
 
     if (res.ok) {
@@ -261,7 +274,10 @@ export function ReplyComposer({
             id="reply-english"
             rows={2}
             value={englishText}
-            onChange={(e) => setEnglishText(e.target.value)}
+            onChange={(e) => {
+              requestIdRef.current += 1;
+              setEnglishText(e.target.value);
+            }}
             placeholder="Type what you want to say in English..."
             className="w-full rounded-xl border border-stone-300 p-2.5 text-base text-stone-900 focus:border-teal-600 focus:outline-none"
           />

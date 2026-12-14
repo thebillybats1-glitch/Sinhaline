@@ -2,6 +2,15 @@ import fs from "node:fs";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  DEFAULT_LIVE_TRANSCRIBE_TIMEOUT_MS,
+  DEFAULT_TRANSCRIBE_TIMEOUT_MS,
+  fetchHealth,
+  isNetworkUnreachableError,
+  toSinhalaApi,
+  transcribeAudio,
+  translateAndSuggestApi
+} from "../src/lib/api-client.js";
+import {
   ensureWav16kBytes,
   OfflineUnavailableError,
   resolveEffectiveRoute,
@@ -323,6 +332,178 @@ describe("Hybrid online/offline STT & translation routing", () => {
       });
     }
   });
+
+  it("treats TimeoutError and AbortError as network-unreachable and triggers offline fallback", async () => {
+    expect(
+      isNetworkUnreachableError(new DOMException("The operation timed out", "TimeoutError"))
+    ).toBe(true);
+    expect(
+      isNetworkUnreachableError(new DOMException("The operation was aborted", "AbortError"))
+    ).toBe(true);
+
+    const timeoutFail = vi.fn(async () => {
+      throw new DOMException("The operation timed out", "TimeoutError");
+    });
+
+    const offlineStt: OfflineSttProvider = {
+      id: "whisper-native",
+      isReady: async () => true,
+      transcribe: vi.fn(async () => ({
+        text: "හරි",
+        engine: "whisper-native",
+        latencyMs: 120
+      }))
+    };
+
+    const offlineTranslate: OfflineTranslateProvider = {
+      id: "offline-rules",
+      isReady: async () => true,
+      translateAndSuggest: vi.fn(async () => ({
+        englishText: "Okay",
+        isUncertain: false,
+        translationEngine: "offline-rules",
+        suggestedReplies: [
+          { english: "Yes", sinhala: "ඔව්", singlish: "ow", tone: "short" as const },
+          { english: "Thanks", sinhala: "ස්තූතියි", singlish: "sthuthiyi", tone: "polite" as const }
+        ]
+      })),
+      toSinhala: vi.fn(async () => ({
+        sinhalaText: "හරි",
+        singlishText: "hari",
+        register: "polite" as const
+      }))
+    };
+
+    const sttRes = await transcribeHybrid({
+      blob: wavBlob,
+      mimeType: "audio/wav",
+      mode: "ptt",
+      isOnline: true,
+      connectivityMode: "auto",
+      onlineTranscribeFn: timeoutFail,
+      offlineSttProvider: offlineStt
+    });
+    expect(sttRes.engine).toBe("whisper-native");
+
+    const trRes = await translateAndSuggestHybrid({
+      sinhalaText: "හරි",
+      history: [],
+      isOnline: true,
+      connectivityMode: "auto",
+      onlineTranslateFn: timeoutFail,
+      offlineTranslateProvider: offlineTranslate
+    });
+    expect(trRes.translationEngine).toBe("offline-rules");
+  });
+
+  it("attaches AbortSignal.timeout to API client fetch calls", async () => {
+    const signals: Array<AbortSignal | null | undefined> = [];
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockImplementation(async (_input, init) => {
+        signals.push(init?.signal);
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            availableEngines: [],
+            defaultEngine: null,
+            llmProvider: null,
+            llmModel: null,
+            accessCodeRequired: false,
+            text: "හරි",
+            engine: "gemini-flash-audio",
+            latencyMs: 10,
+            englishText: "Okay",
+            isUncertain: false,
+            suggestedReplies: [],
+            sinhalaText: "හරි",
+            singlishText: "hari",
+            register: "polite"
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      });
+
+    try {
+      await fetchHealth({ apiBaseUrl: "https://example.test", timeoutMs: 2_500 });
+      await transcribeAudio({
+        blob: wavBlob,
+        mimeType: "audio/wav",
+        apiBaseUrl: "https://example.test",
+        timeoutMs: 2_500
+      });
+      await translateAndSuggestApi({
+        sinhalaText: "හරි",
+        history: [],
+        apiBaseUrl: "https://example.test",
+        timeoutMs: 2_500
+      });
+      await toSinhalaApi({
+        englishText: "Okay",
+        register: "polite",
+        history: [],
+        apiBaseUrl: "https://example.test",
+        timeoutMs: 2_500
+      });
+
+      expect(fetchSpy).toHaveBeenCalledTimes(4);
+      for (const sig of signals) {
+        expect(sig).toBeInstanceOf(AbortSignal);
+      }
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
+  it("uses 45s PTT / 25s Live transcribe timeouts and falls back to AbortController when AbortSignal.timeout is unavailable", async () => {
+    expect(DEFAULT_TRANSCRIBE_TIMEOUT_MS).toBe(45_000);
+    expect(DEFAULT_LIVE_TRANSCRIBE_TIMEOUT_MS).toBe(25_000);
+
+    const originalTimeout = AbortSignal.timeout;
+    Object.defineProperty(AbortSignal, "timeout", {
+      value: undefined,
+      configurable: true,
+      writable: true
+    });
+
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockImplementation(
+        (_input, init) =>
+          new Promise<Response>((_resolve, reject) => {
+            const signal = init?.signal;
+            expect(signal).toBeInstanceOf(AbortSignal);
+            signal?.addEventListener("abort", () => {
+              reject(signal.reason ?? new DOMException("Aborted", "AbortError"));
+            });
+          })
+      );
+
+    try {
+      let caught: unknown;
+      try {
+        await transcribeAudio({
+          blob: wavBlob,
+          mimeType: "audio/wav",
+          languageHint: "si-en-live",
+          apiBaseUrl: "https://example.test",
+          timeoutMs: 25
+        });
+      } catch (err) {
+        caught = err;
+      }
+
+      expect(caught).toBeDefined();
+      expect(isNetworkUnreachableError(caught)).toBe(true);
+    } finally {
+      fetchSpy.mockRestore();
+      Object.defineProperty(AbortSignal, "timeout", {
+        value: originalTimeout,
+        configurable: true,
+        writable: true
+      });
+    }
+  });
 });
 
 describe("Silero ONNX VAD primary + automatic VadSegmenter fallback", () => {
@@ -491,6 +672,30 @@ describe("Silero ONNX VAD primary + automatic VadSegmenter fallback", () => {
       }
     });
 
+    expect(session.backend).toBe("energy");
+    expect(warnSpy).toHaveBeenCalled();
+    await session.stop({ flush: false });
+  });
+
+  it("destroys MicVAD before falling back to energy VAD if micVad.start() throws", async () => {
+    installMockWebAudio();
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const micDestroy = vi.fn(async () => {});
+
+    const session = await startLiveVadSession({
+      sensitivity: "balanced",
+      onSegment: () => {},
+      micVadFactory: async () => ({
+        start: vi.fn(async () => {
+          throw new Error("AudioWorklet start failed");
+        }),
+        pause: vi.fn(async () => {}),
+        destroy: micDestroy,
+        setOptions: vi.fn()
+      })
+    });
+
+    expect(micDestroy).toHaveBeenCalledTimes(1);
     expect(session.backend).toBe("energy");
     expect(warnSpy).toHaveBeenCalled();
     await session.stop({ flush: false });

@@ -318,5 +318,6 @@ describe("NativeWhisperAdapter & OfflineSttModelManager", () => {
     expect(sttPluginSrc).toContain("internal val MANIFEST_LOCK = Any()");
     expect(sttPluginSrc).toContain("synchronized(MANIFEST_LOCK)");
     expect(sttPluginSrc).toContain("UUID.randomUUID()");
+    expect(sttPluginSrc).toContain("unloadIfFilenameLoaded");
   });
 });

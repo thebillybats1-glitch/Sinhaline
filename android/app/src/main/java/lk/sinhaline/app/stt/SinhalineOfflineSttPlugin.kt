@@ -222,6 +222,7 @@ class SinhalineOfflineSttPlugin : Plugin() {
                     return@execute
                 }
 
+                unloadIfFilenameLoaded(filename!!)
                 if (targetFile.exists()) {
                     targetFile.delete()
                 }
@@ -295,6 +296,7 @@ class SinhalineOfflineSttPlugin : Plugin() {
                 }
 
                 val sha256 = digest.digest().joinToString("") { "%02x".format(it) }
+                unloadIfFilenameLoaded(finalFilename)
                 if (targetFile.exists()) {
                     targetFile.delete()
                 }
@@ -455,6 +457,16 @@ class SinhalineOfflineSttPlugin : Plugin() {
             } catch (e: Exception) {
                 call.reject("On-device Whisper transcription failed: ${e.message}", e)
             }
+        }
+    }
+
+    private fun unloadIfFilenameLoaded(filename: String) {
+        if (loadedFilename == filename) {
+            inferenceExecutor.submit {
+                if (loadedFilename == filename) {
+                    releaseContextLocked()
+                }
+            }.get()
         }
     }
 

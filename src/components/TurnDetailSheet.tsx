@@ -10,6 +10,7 @@ import {
 interface TurnDetailSheetProps {
   turn: Turn;
   busy: boolean;
+  errorMessage?: string | null;
   onClose: () => void;
   onSaveAndRetranslate: (turnId: string, editedSinhala: string) => Promise<void>;
   onStartRerecord: (turnId: string) => void;
@@ -18,6 +19,7 @@ interface TurnDetailSheetProps {
 export function TurnDetailSheet({
   turn,
   busy,
+  errorMessage,
   onClose,
   onSaveAndRetranslate,
   onStartRerecord
@@ -124,6 +126,15 @@ export function TurnDetailSheet({
               <p className="font-semibold">Uncertain transcript</p>
               <p>{turn.uncertaintyNote || "Some words may be unclear. You can edit the Sinhala text or re-record."}</p>
             </div>
+          </div>
+        )}
+
+        {errorMessage && (
+          <div
+            role="alert"
+            className="mb-3 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800"
+          >
+            {errorMessage}
           </div>
         )}
 

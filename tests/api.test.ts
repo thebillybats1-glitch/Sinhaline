@@ -535,4 +535,31 @@ describe("API handlers", () => {
     limiter.check("ip-fresh-2", 6_000);
     expect(limiter.size).toBe(1);
   });
+
+  it("detaches stream listeners and resumes on oversized streaming payloads (413)", async () => {
+    const req = createMockReq({
+      method: "POST",
+      url: "/api/translate-and-suggest",
+      headers: { "content-type": "application/json" }
+    }) as IncomingMessage & { resume: ReturnType<typeof vi.fn> };
+    req.resume = vi.fn(() => req);
+    const res = createMockRes();
+
+    const handlerPromise = handleTranslateAndSuggest(req, res.res, {
+      env: { GEMINI_API_KEY: "AQ.k1" },
+      rateLimiter: new RateLimiter(60, 60_000)
+    });
+
+    // Emit an oversized chunk (> 256 KB MAX_JSON_BYTES)
+    req.emit("data", Buffer.alloc(300_000, "a"));
+    req.emit("end");
+
+    await handlerPromise;
+
+    expect(res.res.statusCode).toBe(413);
+    expect(req.resume).toHaveBeenCalledTimes(1);
+    expect(req.listenerCount("data")).toBe(0);
+    expect(req.listenerCount("end")).toBe(0);
+    expect(req.listenerCount("error")).toBe(0);
+  });
 });

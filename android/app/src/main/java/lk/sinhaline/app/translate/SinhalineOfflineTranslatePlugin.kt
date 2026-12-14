@@ -254,6 +254,7 @@ class SinhalineOfflineTranslatePlugin : Plugin() {
                     return@execute
                 }
 
+                unloadIfFilenameLoaded(filename!!)
                 if (targetFile.exists()) targetFile.delete()
                 if (!partFile.renameTo(targetFile)) {
                     partFile.copyTo(targetFile, overwrite = true)
@@ -325,6 +326,7 @@ class SinhalineOfflineTranslatePlugin : Plugin() {
                 }
 
                 val sha256 = digest.digest().joinToString("") { "%02x".format(it) }
+                unloadIfFilenameLoaded(finalFilename)
                 if (targetFile.exists()) targetFile.delete()
                 if (!partFile.renameTo(targetFile)) {
                     partFile.copyTo(targetFile, overwrite = true)
@@ -469,6 +471,16 @@ class SinhalineOfflineTranslatePlugin : Plugin() {
             } catch (e: Exception) {
                 call.reject("On-device translation failed: ${e.message}", e)
             }
+        }
+    }
+
+    private fun unloadIfFilenameLoaded(filename: String) {
+        if (loadedFilename == filename) {
+            inferenceExecutor.submit {
+                if (loadedFilename == filename) {
+                    unloadLocked()
+                }
+            }.get()
         }
     }
 

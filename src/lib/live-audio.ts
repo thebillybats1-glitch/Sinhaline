@@ -425,7 +425,17 @@ async function startSileroVadSession(
     }
   });
 
-  await micVad.start();
+  try {
+    await micVad.start();
+  } catch (err) {
+    try {
+      await micVad.destroy();
+    } catch {
+      // ignore destroy cleanup errors before fallback
+    }
+    micVad = null;
+    throw err;
+  }
 
   const flushCurrent = () => {
     if (stopped || paused || !micVad) return;

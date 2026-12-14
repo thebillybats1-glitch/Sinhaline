@@ -171,6 +171,27 @@ describe("Phase 4 haptics & PWA configuration", () => {
     expect(settingsSrc).toContain("translateModelBusy");
     expect(settingsSrc).toContain("translateOverview.backendNote");
     expect(settingsSrc).toContain("offlineTranslateManager.deleteTranslateModel");
+    expect(settingsSrc).toContain("handleLoadOrUnloadTranslateModel");
+    expect(settingsSrc).toContain("offlineTranslateManager.loadActiveModel()");
+    expect(settingsSrc).toContain("Loaded in memory");
     expect(settingsSrc).toContain("onUpdateSettings((prev) => ({ ...prev, ...patch }))");
+
+    const replySrc = await readFile(
+      path.resolve("src/components/ReplyComposer.tsx"),
+      "utf8"
+    );
+    expect(replySrc).toContain("mountedRef");
+    expect(replySrc).toContain("requestIdRef");
+    expect(replySrc).toContain("requestIdRef.current !== requestId");
+
+    const turnDetailSrc = await readFile(
+      path.resolve("src/components/TurnDetailSheet.tsx"),
+      "utf8"
+    );
+    expect(turnDetailSrc).toContain("errorMessage?: string | null");
+    expect(turnDetailSrc).toContain('role="alert"');
+
+    const appSrc = await readFile(path.resolve("src/App.tsx"), "utf8");
+    expect(appSrc).toContain("errorMessage={errorState?.message ?? null}");
   });
 });

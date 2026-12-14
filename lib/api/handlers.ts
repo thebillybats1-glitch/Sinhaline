@@ -151,29 +151,45 @@ async function readRawBody(
     let total = 0;
     let settled = false;
 
-    req.on("data", (chunk: Buffer | string) => {
+    const cleanup = () => {
+      req.off("data", onData);
+      req.off("end", onEnd);
+      req.off("error", onError);
+    };
+
+    const onData = (chunk: Buffer | string) => {
       if (settled) return;
       const buf = typeof chunk === "string" ? Buffer.from(chunk) : chunk;
       total += buf.byteLength;
       if (total > maxBytes) {
         settled = true;
+        cleanup();
+        if (typeof req.resume === "function") {
+          req.resume();
+        }
         reject(new PayloadTooLargeError(maxBytes));
         return;
       }
       chunks.push(buf);
-    });
+    };
 
-    req.on("end", () => {
+    const onEnd = () => {
       if (settled) return;
       settled = true;
+      cleanup();
       resolve(new Uint8Array(Buffer.concat(chunks)));
-    });
+    };
 
-    req.on("error", (err) => {
+    const onError = (err: Error) => {
       if (settled) return;
       settled = true;
+      cleanup();
       reject(err);
-    });
+    };
+
+    req.on("data", onData);
+    req.on("end", onEnd);
+    req.on("error", onError);
   });
 }
 

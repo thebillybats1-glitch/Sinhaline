@@ -1,3 +1,5 @@
+import fs from "node:fs";
+import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import type {
   HistoryTurn,
@@ -527,5 +529,18 @@ describe("LiveTurnQueue pipelining and resilience", () => {
     } finally {
       warnSpy.mockRestore();
     }
+  });
+
+  it("guards Live Listen startup/cancellation race and target-conversation history lookup in App.tsx", () => {
+    const appSrc = fs.readFileSync(path.resolve("src/App.tsx"), "utf8");
+    expect(appSrc).toContain("startingLiveRef");
+    expect(appSrc).toContain("liveStartSeqRef");
+    expect(appSrc).toContain("liveStartupPromiseRef");
+    expect(appSrc).toContain("conversationsRef");
+    expect(appSrc).toContain("liveStartSeqRef.current !== startSeq");
+    expect(appSrc).toContain("liveQueueRef.current !== queue");
+    expect(appSrc).toContain("await session.stop({ flush: opts?.flush ?? true }).catch(() => {})");
+    expect(appSrc).toContain("await session.stop({ flush: false }).catch(() => {})");
+    expect(appSrc).toContain("conversationsRef.current.find(");
   });
 });

@@ -98,6 +98,10 @@ function isTranslateRuntime(
 export class CapacitorOfflineModelTranslator implements OfflineModelTranslator {
   readonly id = "offline-model" as const;
   private readonly plugin: SinhalineOfflineTranslatePlugin;
+  private loadPromise: Promise<{
+    model: OfflineModelEntry;
+    runtime: OfflineTranslateRuntime;
+  }> | null = null;
 
   constructor(
     plugin: SinhalineOfflineTranslatePlugin = SinhalineOfflineTranslate
@@ -173,7 +177,23 @@ export class CapacitorOfflineModelTranslator implements OfflineModelTranslator {
     return true;
   }
 
-  private async ensureLoaded(): Promise<{
+  async ensureLoaded(): Promise<{
+    model: OfflineModelEntry;
+    runtime: OfflineTranslateRuntime;
+  }> {
+    if (this.loadPromise) {
+      return this.loadPromise;
+    }
+    const task = this.ensureLoadedInternal().finally(() => {
+      if (this.loadPromise === task) {
+        this.loadPromise = null;
+      }
+    });
+    this.loadPromise = task;
+    return task;
+  }
+
+  private async ensureLoadedInternal(): Promise<{
     model: OfflineModelEntry;
     runtime: OfflineTranslateRuntime;
   }> {
@@ -390,6 +410,10 @@ export class OfflineTranslateModelManager {
     const overview = await this.getOverview();
     const nextManifest = removeManifestModel(overview.manifest, model.id);
     await this.saveManifest(nextManifest);
+  }
+
+  async loadActiveModel(): Promise<void> {
+    await this.translator.ensureLoaded();
   }
 
   async unloadModel(): Promise<void> {

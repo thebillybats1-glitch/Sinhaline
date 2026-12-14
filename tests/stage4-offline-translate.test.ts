@@ -364,10 +364,11 @@ describe("Two-layer OfflineTranslationPipeline & pluggable local model swap", ()
     expect(translatePlugin).toContain("synchronized(SinhalineOfflineSttPlugin.MANIFEST_LOCK)");
     expect(translatePlugin).toContain("UUID.randomUUID()");
     expect(translatePlugin).toContain("loadedFilename == filename && loadedRuntime == runtime");
+    expect(translatePlugin).toContain("unloadIfFilenameLoaded");
 
     const appGradle = fs.readFileSync(path.resolve("android/app/build.gradle"), "utf8");
     expect(appGradle).toContain("JavaVersion.VERSION_21");
-    expect(appGradle).toContain("jvmTarget = '21'");
+    expect(appGradle).toContain("targetSdk = rootProject.ext.targetSdkVersion");
   });
 });
 
@@ -377,5 +378,70 @@ describe("CapacitorOfflineModelTranslator web fallback", () => {
     const { plugin } = createMockTranslatePlugin({ nativeBackendReady: false });
     const translator = new CapacitorOfflineModelTranslator(plugin);
     expect(await translator.isReady()).toBe(false);
+  });
+
+  it("deduplicates concurrent ensureLoaded() calls and supports loadActiveModel()", async () => {
+    const { plugin, state } = createMockTranslatePlugin();
+    let resolveLoad!: (val: {
+      loaded: boolean;
+      modelId: string;
+      filename: string;
+      loadTimeMs: number;
+    }) => void;
+    plugin.loadModel = vi.fn(
+      (opts) =>
+        new Promise<{
+          loaded: boolean;
+          modelId: string;
+          filename: string;
+          loadTimeMs: number;
+        }>((resolve) => {
+          resolveLoad = (val) => {
+            state.loadedModelId = opts?.modelId ?? val.modelId;
+            state.loadedFilename = opts?.filename ?? val.filename;
+            state.loadedRuntime = opts?.runtime ?? "nllb-ct2";
+            resolve(val);
+          };
+        })
+    );
+
+    const manager = new OfflineTranslateModelManager(plugin);
+    const translator = manager.getTranslator();
+
+    const p1 = translator.translateSiToEn("මේක කීයද?");
+    const p2 = translator.translateEnToSi("Thank you", "polite");
+
+    await vi.waitFor(() => {
+      expect(plugin.loadModel).toHaveBeenCalledTimes(1);
+    });
+
+    resolveLoad({
+      loaded: true,
+      modelId: DEFAULT_NLLB_TRANSLATE_MODEL.id,
+      filename: DEFAULT_NLLB_TRANSLATE_MODEL.filename,
+      loadTimeMs: 120
+    });
+
+    const [siToEn, enToSi] = await Promise.all([p1, p2]);
+    expect(siToEn.englishText.length).toBeGreaterThan(0);
+    expect(enToSi.sinhalaText.length).toBeGreaterThan(0);
+    expect(plugin.loadModel).toHaveBeenCalledTimes(1);
+
+    // Unload and verify OfflineTranslateModelManager.loadActiveModel() reloads once
+    await manager.unloadModel();
+    plugin.loadModel = vi.fn(async (opts) => {
+      state.loadedModelId = opts.modelId ?? opts.filename;
+      state.loadedFilename = opts.filename;
+      state.loadedRuntime = opts.runtime ?? "nllb-ct2";
+      return {
+        loaded: true,
+        modelId: state.loadedModelId,
+        filename: opts.filename,
+        loadTimeMs: 45
+      };
+    });
+    await manager.loadActiveModel();
+    expect(plugin.loadModel).toHaveBeenCalledTimes(1);
+    expect(state.loadedFilename).toBe(DEFAULT_NLLB_TRANSLATE_MODEL.filename);
   });
 });

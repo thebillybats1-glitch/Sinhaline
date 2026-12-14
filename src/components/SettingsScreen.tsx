@@ -277,6 +277,34 @@ export function SettingsScreen({
     }
   };
 
+  const handleLoadOrUnloadTranslateModel = async () => {
+    setTranslateModelError(null);
+    try {
+      if (translateOverview?.loadedFilename) {
+        setTranslateModelBusy("Unloading translation model...");
+        await offlineTranslateManager.unloadModel();
+      } else {
+        setTranslateModelBusy("Loading translation model into RAM...");
+        await offlineTranslateManager.loadActiveModel();
+      }
+      if (mountedRef.current) {
+        await refreshOfflineOverview();
+      }
+    } catch (err) {
+      if (mountedRef.current) {
+        setTranslateModelError(
+          err instanceof Error
+            ? err.message
+            : "Failed to change translation model state."
+        );
+      }
+    } finally {
+      if (mountedRef.current) {
+        setTranslateModelBusy(null);
+      }
+    }
+  };
+
   const handleDeleteTranslateModel = async (model: OfflineModelEntry) => {
     setTranslateModelError(null);
     setTranslateModelBusy(`Removing ${model.filename}...`);
@@ -694,8 +722,12 @@ export function SettingsScreen({
                   {translateOverview.activeModel?.filename ?? DEFAULT_NLLB_TRANSLATE_MODEL.filename}
                 </p>
                 <p className="text-[11px] text-stone-500">
+                  Status:{" "}
                   {translateOverview.activeModelInstalled
-                    ? "Installed in filesDir/models"
+                    ? translateOverview.loadedFilename ===
+                      translateOverview.activeModel?.filename
+                      ? "Loaded in memory"
+                      : "Installed in filesDir/models"
                     : "Not installed — import or download a quantized NLLB or GGUF model"}
                 </p>
               </div>
@@ -743,6 +775,18 @@ export function SettingsScreen({
                   <FolderOpen className="h-4 w-4" />
                   <span>Import NLLB / GGUF</span>
                 </button>
+
+                {translateOverview.activeModelInstalled &&
+                  translateOverview.nativeBackendReady && (
+                    <button
+                      type="button"
+                      disabled={Boolean(translateModelBusy)}
+                      onClick={() => void handleLoadOrUnloadTranslateModel()}
+                      className="inline-flex min-h-10 items-center justify-center rounded-xl bg-teal-700 px-3 text-xs font-semibold text-white hover:bg-teal-800 disabled:opacity-50"
+                    >
+                      {translateOverview.loadedFilename ? "Unload RAM" : "Preload"}
+                    </button>
+                  )}
 
                 {translateOverview.activeModel && translateOverview.activeModelInstalled && (
                   <button
