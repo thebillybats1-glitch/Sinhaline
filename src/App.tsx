@@ -14,6 +14,7 @@ import type {
 } from "../shared/types";
 import { ConversationScreen } from "./components/ConversationScreen";
 import { HistoryScreen } from "./components/HistoryScreen";
+import { PhrasebookDrawer } from "./components/PhrasebookDrawer";
 import { ReplyComposer } from "./components/ReplyComposer";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { TurnDetailSheet } from "./components/TurnDetailSheet";
@@ -170,6 +171,7 @@ export function App() {
 
   const [screen, setScreen] = useState<ActiveScreen>("conversation");
   const [selectedTurn, setSelectedTurn] = useState<Turn | null>(null);
+  const [showPhrasebook, setShowPhrasebook] = useState(false);
   const [replyChip, setReplyChip] = useState<SuggestedReply | undefined>(undefined);
   const [suggestedReplies, setSuggestedReplies] = useState<SuggestedReply[]>(
     () => initialBootstrapRef.current!.suggestedReplies
@@ -1268,10 +1270,18 @@ export function App() {
     setConsentDismissed(false);
     setSuggestedReplies([]);
     setSelectedTurn(null);
+    setShowPhrasebook(false);
     setErrorState(null);
     setStorageWarning(null);
     setInputMode("ptt");
     setScreen("conversation");
+  };
+
+  const handleSelectSuggestedReply = (chip: SuggestedReply) => {
+    setShowPhrasebook(false);
+    setErrorState(null);
+    setReplyChip(chip);
+    setScreen("reply");
   };
 
   const liveGeminiAvailable =
@@ -1322,16 +1332,13 @@ export function App() {
           }}
           onRetryTurn={(t) => void handleRetryTurn(t)}
           onDismissTurn={handleDismissErrorTurn}
-          onSelectSuggestedReply={(chip) => {
-            setErrorState(null);
-            setReplyChip(chip);
-            setScreen("reply");
-          }}
+          onSelectSuggestedReply={handleSelectSuggestedReply}
           onOpenCustomReply={() => {
             setErrorState(null);
             setReplyChip(undefined);
             setScreen("reply");
           }}
+          onOpenPhrasebook={() => setShowPhrasebook(true)}
           onRecordedAudio={handleRecordedAudio}
           onRecordStart={requestSttWarmup}
           onSubmitTypedSinhala={handleTypedSinhala}
@@ -1396,6 +1403,15 @@ export function App() {
           onUpdateSettings={setSettings}
           onClearAllData={handleClearAll}
           onBack={() => setScreen("conversation")}
+        />
+      )}
+
+      {showPhrasebook && (
+        <PhrasebookDrawer
+          initialCategory={activeConversation.presetId ?? "all"}
+          showSinglish={settings.showSinglish}
+          onClose={() => setShowPhrasebook(false)}
+          onSelectPhrase={handleSelectSuggestedReply}
         />
       )}
 

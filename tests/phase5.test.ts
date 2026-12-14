@@ -2,6 +2,15 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Conversation, Turn } from "../shared/types.js";
+import {
+  OFFLINE_PHRASEBOOK,
+  type OfflinePhraseEntry
+} from "../lib/llm/offline/offline-phrasebook.js";
+import {
+  PHRASEBOOK_CATEGORIES,
+  filterPhrasebookEntries,
+  phraseEntryToSuggestedReply
+} from "../src/components/PhrasebookDrawer";
 import { loadConversations, saveConversations } from "../src/lib/storage.js";
 
 function makeTurn(id: string, overrides: Partial<Turn> = {}): Turn {
@@ -215,5 +224,246 @@ describe("Phase 5 one-tap retry & storage warning wiring", () => {
     expect(src).toContain("const result = saveConversations(conversations);");
     expect(src).toContain("storageWarning");
     expect(src).toContain('aria-label="Dismiss storage warning"');
+  });
+});
+
+describe("Phase 5 offline phrasebook filtering & reply conversion", () => {
+  it("exposes all expected category tabs", () => {
+    expect(PHRASEBOOK_CATEGORIES.map((c) => c.id)).toEqual([
+      "all",
+      "tuktuk",
+      "cafe",
+      "landlord",
+      "shop",
+      "directions",
+      "general",
+      "emergency"
+    ]);
+  });
+
+  it("returns all entries for category=all with empty query and filters cleanly by category", () => {
+    const all = filterPhrasebookEntries(OFFLINE_PHRASEBOOK, {
+      category: "all",
+      query: ""
+    });
+    expect(all).toHaveLength(OFFLINE_PHRASEBOOK.length);
+
+    for (const cat of [
+      "tuktuk",
+      "cafe",
+      "landlord",
+      "shop",
+      "directions",
+      "general",
+      "emergency"
+    ] as const) {
+      const filtered = filterPhrasebookEntries(OFFLINE_PHRASEBOOK, {
+        category: cat
+      });
+      expect(filtered.length).toBeGreaterThan(0);
+      expect(filtered.every((e) => e.category === cat)).toBe(true);
+    }
+  });
+
+  it("supports live search across English, Sinhala, Singlish, and aliases", () => {
+    const byEnglish = filterPhrasebookEntries(OFFLINE_PHRASEBOOK, {
+      query: "METER?"
+    });
+    expect(byEnglish.some((e) => e.id === "tt_meter")).toBe(true);
+
+    const bySinhala = filterPhrasebookEntries(OFFLINE_PHRASEBOOK, {
+      query: "බිල ගේන්න"
+    });
+    expect(bySinhala.some((e) => e.id === "cafe_bill")).toBe(true);
+
+    const bySinglish = filterPhrasebookEntries(OFFLINE_PHRASEBOOK, {
+      query: "keeyada"
+    });
+    expect(bySinglish.some((e) => e.id === "shop_how_much")).toBe(true);
+
+    const byAlias = filterPhrasebookEntries(OFFLINE_PHRASEBOOK, {
+      query: "vegetarian"
+    });
+    expect(byAlias.some((e) => e.id === "cafe_no_meat")).toBe(true);
+  });
+
+  it("combines category filtering with search queries", () => {
+    const cafeBills = filterPhrasebookEntries(OFFLINE_PHRASEBOOK, {
+      category: "cafe",
+      query: "bill"
+    });
+    expect(cafeBills.some((e) => e.id === "cafe_bill")).toBe(true);
+    expect(cafeBills.every((e) => e.category === "cafe")).toBe(true);
+
+    const tuktukBills = filterPhrasebookEntries(OFFLINE_PHRASEBOOK, {
+      category: "tuktuk",
+      query: "bill"
+    });
+    expect(tuktukBills).toHaveLength(0);
+  });
+
+  it("converts an OfflinePhraseEntry into a valid SuggestedReply", () => {
+    const politeEntry = OFFLINE_PHRASEBOOK.find((e) => e.id === "tt_meter")!;
+    expect(phraseEntryToSuggestedReply(politeEntry)).toEqual({
+      english: politeEntry.english,
+      sinhala: politeEntry.sinhala,
+      singlish: politeEntry.singlish,
+      tone: "polite"
+    });
+
+    const casualEntry = OFFLINE_PHRASEBOOK.find((e) => e.id === "tt_turn_left")!;
+    expect(phraseEntryToSuggestedReply(casualEntry)).toEqual({
+      english: casualEntry.english,
+      sinhala: casualEntry.sinhala,
+      singlish: casualEntry.singlish,
+      tone: "casual"
+    });
+  });
+
+  it("handles punctuation-only/tag-only queries and multi-token matching edge cases", () => {
+    const punctuated = filterPhrasebookEntries(OFFLINE_PHRASEBOOK, {
+      category: "tuktuk",
+      query: "??? [EN] ---"
+    });
+    const expectedTuktuk = filterPhrasebookEntries(OFFLINE_PHRASEBOOK, {
+      category: "tuktuk"
+    });
+    expect(punctuated).toEqual(expectedTuktuk);
+
+    const customEntries: OfflinePhraseEntry[] = [
+      {
+        id: "cross_field_1",
+        category: "shop",
+        sinhala: "කීයද?",
+        singlish: "keeyada",
+        english: "How much",
+        register: "formal"
+      },
+      {
+        id: "no_match_1",
+        category: "shop",
+        sinhala: "ස්තුතියි",
+        singlish: "sthuthiyi",
+        english: "Thank you"
+      }
+    ];
+
+    const crossFieldHit = filterPhrasebookEntries(customEntries, {
+      query: "much keeyada"
+    });
+    expect(crossFieldHit.map((e) => e.id)).toEqual(["cross_field_1"]);
+
+    const missingTokenMiss = filterPhrasebookEntries(customEntries, {
+      query: "much nonexistent"
+    });
+    expect(missingTokenMiss).toHaveLength(0);
+
+    expect(filterPhrasebookEntries([], { query: "meter" })).toEqual([]);
+  });
+
+  it("does not mutate the input phrasebook array or entries", () => {
+    const snapshot = OFFLINE_PHRASEBOOK.map((entry) => ({
+      ...entry,
+      sinhalaAliases: entry.sinhalaAliases ? [...entry.sinhalaAliases] : undefined,
+      englishAliases: entry.englishAliases ? [...entry.englishAliases] : undefined
+    }));
+    const inputCopy = OFFLINE_PHRASEBOOK.map((entry) => ({
+      ...entry,
+      sinhalaAliases: entry.sinhalaAliases ? [...entry.sinhalaAliases] : undefined,
+      englishAliases: entry.englishAliases ? [...entry.englishAliases] : undefined
+    }));
+
+    const result = filterPhrasebookEntries(inputCopy, {
+      category: "cafe",
+      query: "miris"
+    });
+    expect(result.length).toBeGreaterThan(0);
+    expect(inputCopy).toEqual(snapshot);
+  });
+
+  it("defaults tone to polite for formal or unspecified registers", () => {
+    const formalEntry: OfflinePhraseEntry = {
+      id: "formal_sample",
+      category: "general",
+      sinhala: "ආයුබෝවන්.",
+      singlish: "aayubowan.",
+      english: "Greetings.",
+      register: "formal"
+    };
+    expect(phraseEntryToSuggestedReply(formalEntry)).toEqual({
+      english: "Greetings.",
+      sinhala: "ආයුබෝවන්.",
+      singlish: "aayubowan.",
+      tone: "polite"
+    });
+
+    const unspecifiedEntry: OfflinePhraseEntry = {
+      id: "undefined_register_sample",
+      category: "general",
+      sinhala: "කොහොමද?",
+      singlish: "kohomada?",
+      english: "How are you?"
+    };
+    expect(phraseEntryToSuggestedReply(unspecifiedEntry).tone).toBe("polite");
+  });
+});
+
+describe("Phase 5 SettingsScreen model switcher & PhrasebookDrawer wiring", () => {
+  it("renders manifest models and wires setActiveSttModel and setActiveTranslateModel in SettingsScreen", async () => {
+    const src = await readFile(
+      path.resolve("src/components/SettingsScreen.tsx"),
+      "utf8"
+    );
+    expect(src).toContain("offlineOverview?.manifest.models");
+    expect(src).toContain("translateOverview?.manifest.models");
+    expect(src).toContain("offlineSttManager.setActiveSttModel(model.id)");
+    expect(src).toContain("offlineTranslateManager.setActiveTranslateModel(model.id)");
+    expect(src).toContain("Set active");
+    expect(src).toContain("Active");
+  });
+
+  it("wires Phrasebook button in ConversationScreen and PhrasebookDrawer in App.tsx", async () => {
+    const convSrc = await readFile(
+      path.resolve("src/components/ConversationScreen.tsx"),
+      "utf8"
+    );
+    expect(convSrc).toContain("onOpenPhrasebook: () => void;");
+    expect(convSrc).toContain("onClick={onOpenPhrasebook}");
+    expect(convSrc).toContain("<span>Phrasebook</span>");
+
+    const appSrc = await readFile(path.resolve("src/App.tsx"), "utf8");
+    expect(appSrc).toContain('import { PhrasebookDrawer } from "./components/PhrasebookDrawer";');
+    expect(appSrc).toContain("onOpenPhrasebook={() => setShowPhrasebook(true)}");
+    expect(appSrc).toContain("<PhrasebookDrawer");
+    expect(appSrc).toContain("onSelectPhrase={handleSelectSuggestedReply}");
+  });
+
+  it("wires error handling, active model badges, and drawer reset/preset props", async () => {
+    const settingsSrc = await readFile(
+      path.resolve("src/components/SettingsScreen.tsx"),
+      "utf8"
+    );
+    expect(settingsSrc).toContain("handleSelectActiveSttModel");
+    expect(settingsSrc).toContain("handleSelectActiveTranslateModel");
+    expect(settingsSrc).toContain("Could not switch active STT model.");
+    expect(settingsSrc).toContain("Could not switch active translation model.");
+    expect(settingsSrc).toContain("installedFiles");
+
+    const appSrc = await readFile(path.resolve("src/App.tsx"), "utf8");
+    expect(appSrc).toContain("const [showPhrasebook, setShowPhrasebook] = useState(false);");
+    expect(appSrc).toContain("setShowPhrasebook(false);");
+    expect(appSrc).toContain("initialCategory={activeConversation.presetId ?? \"all\"}");
+    expect(appSrc).toContain("showSinglish={settings.showSinglish}");
+    expect(appSrc).toContain("setScreen(\"reply\");");
+  });
+
+  it("wires Escape-to-close and ReplyComposer handoff in PhrasebookDrawer", async () => {
+    const drawerSrc = await readFile(
+      path.resolve("src/components/PhrasebookDrawer.tsx"),
+      "utf8"
+    );
+    expect(drawerSrc).toContain('e.key === "Escape"');
+    expect(drawerSrc).toContain("onSelectPhrase(phraseEntryToSuggestedReply(entry));");
+    expect(drawerSrc).toContain("onClose();");
   });
 });

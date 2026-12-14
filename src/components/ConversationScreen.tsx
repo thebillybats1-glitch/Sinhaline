@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import {
   AlertTriangle,
   AudioLines,
+  BookOpen,
   History,
   Keyboard,
   Languages,
@@ -55,6 +56,7 @@ interface ConversationScreenProps {
   onDismissTurn: (turnId: string) => void;
   onSelectSuggestedReply: (reply: SuggestedReply) => void;
   onOpenCustomReply: () => void;
+  onOpenPhrasebook: () => void;
   onRecordedAudio: (blob: Blob, mimeType: string, durationMs: number) => Promise<void>;
   onRecordStart?: () => void;
   onSubmitTypedSinhala: (sinhalaText: string) => Promise<void>;
@@ -99,6 +101,7 @@ export function ConversationScreen({
   onDismissTurn,
   onSelectSuggestedReply,
   onOpenCustomReply,
+  onOpenPhrasebook,
   onRecordedAudio,
   onRecordStart,
   onSubmitTypedSinhala,
@@ -670,6 +673,15 @@ export function ConversationScreen({
           >
             <MessageSquarePlus className="h-3.5 w-3.5 text-stone-600" />
             <span>Write reply</span>
+          </button>
+          <button
+            type="button"
+            onClick={onOpenPhrasebook}
+            title="Browse offline Sinhala phrasebook"
+            className="inline-flex min-h-10 shrink-0 items-center gap-1.5 rounded-full border border-stone-300 bg-white px-3 py-1.5 text-xs font-medium text-stone-800 hover:bg-stone-100"
+          >
+            <BookOpen className="h-3.5 w-3.5 text-teal-700" />
+            <span>Phrasebook</span>
           </button>
           <button
             type="button"

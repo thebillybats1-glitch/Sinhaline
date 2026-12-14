@@ -218,6 +218,28 @@ export function SettingsScreen({
     }
   };
 
+  const handleSelectActiveSttModel = async (model: OfflineModelEntry) => {
+    if (offlineOverview?.activeModel?.id === model.id) return;
+    setSttModelError(null);
+    setSttModelBusy(`Switching active STT model to ${model.name}...`);
+    try {
+      await offlineSttManager.setActiveSttModel(model.id);
+      if (mountedRef.current) {
+        await refreshOfflineOverview();
+      }
+    } catch (err) {
+      if (mountedRef.current) {
+        setSttModelError(
+          err instanceof Error ? err.message : "Could not switch active STT model."
+        );
+      }
+    } finally {
+      if (mountedRef.current) {
+        setSttModelBusy(null);
+      }
+    }
+  };
+
   const handleImportTranslateModel = async () => {
     setTranslateModelError(null);
     setTranslateModelBusy("Importing translation model...");
@@ -326,12 +348,49 @@ export function SettingsScreen({
     }
   };
 
+  const handleSelectActiveTranslateModel = async (model: OfflineModelEntry) => {
+    if (translateOverview?.activeModel?.id === model.id) return;
+    setTranslateModelError(null);
+    setTranslateModelBusy(`Switching active translation model to ${model.name}...`);
+    try {
+      await offlineTranslateManager.setActiveTranslateModel(model.id);
+      if (mountedRef.current) {
+        await refreshOfflineOverview();
+      }
+    } catch (err) {
+      if (mountedRef.current) {
+        setTranslateModelError(
+          err instanceof Error
+            ? err.message
+            : "Could not switch active translation model."
+        );
+      }
+    } finally {
+      if (mountedRef.current) {
+        setTranslateModelBusy(null);
+      }
+    }
+  };
+
   const update = (patch: Partial<AppSettings>) => {
     onUpdateSettings((prev) => ({ ...prev, ...patch }));
   };
 
   const engines = health?.availableEngines ?? [];
   const effectiveApiBase = resolveApiBaseUrl({ override: settings.apiBaseUrl });
+  const sttManifestModels = (offlineOverview?.manifest.models ?? []).filter(
+    (m) => m.kind === "stt"
+  );
+  const translateManifestModels = (translateOverview?.manifest.models ?? []).filter(
+    (m) => m.kind === "translate"
+  );
+  const getInstalledFileSize = (
+    files: readonly { filename: string; sizeBytes: number }[] | undefined,
+    filename: string
+  ): number | undefined => {
+    const match = files?.find((f) => f.filename === filename && f.sizeBytes > 0);
+    return match?.sizeBytes;
+  };
 
   return (
     <div className="flex h-full flex-col bg-stone-50">
@@ -600,6 +659,71 @@ export function SettingsScreen({
                 </div>
               )}
 
+              {sttManifestModels.length > 0 && (
+                <div className="space-y-1.5">
+                  <p className="text-[11px] font-semibold uppercase tracking-wide text-stone-500">
+                    Manifest STT Models ({sttManifestModels.length})
+                  </p>
+                  <div className="space-y-1.5">
+                    {sttManifestModels.map((model) => {
+                      const isActive = offlineOverview.activeModel?.id === model.id;
+                      const diskSize = getInstalledFileSize(
+                        offlineOverview.installedFiles,
+                        model.filename
+                      );
+                      const isInstalledFile = Boolean(diskSize);
+                      const sizeLabel = formatMb(diskSize ?? model.sizeBytes);
+                      return (
+                        <div
+                          key={model.id}
+                          className={`flex items-center justify-between gap-2 rounded-xl border p-2.5 text-xs ${
+                            isActive
+                              ? "border-teal-300 bg-teal-50/60"
+                              : "border-stone-200 bg-white"
+                          }`}
+                        >
+                          <div className="min-w-0 flex-1">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <p className="truncate font-semibold text-stone-900">
+                                {model.name}
+                              </p>
+                              {isActive && (
+                                <span className="rounded-full bg-teal-700 px-2 py-0.5 text-[10px] font-semibold text-white">
+                                  Active
+                                </span>
+                              )}
+                              <span
+                                className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${
+                                  isInstalledFile
+                                    ? "bg-emerald-50 text-emerald-800"
+                                    : "bg-stone-100 text-stone-500"
+                                }`}
+                              >
+                                {isInstalledFile ? "Installed" : "Not installed"}
+                              </span>
+                            </div>
+                            <p className="mt-0.5 truncate font-mono text-[11px] text-stone-500">
+                              {model.filename}
+                              {sizeLabel ? ` · ${sizeLabel}` : ""}
+                            </p>
+                          </div>
+                          {!isActive && isInstalledFile && (
+                            <button
+                              type="button"
+                              disabled={Boolean(sttModelBusy)}
+                              onClick={() => void handleSelectActiveSttModel(model)}
+                              className="min-h-8 shrink-0 rounded-lg border border-teal-300 bg-white px-2.5 text-[11px] font-semibold text-teal-800 hover:bg-teal-50 disabled:opacity-50"
+                            >
+                              Set active
+                            </button>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
               {!offlineOverview.nativeBackendReady && offlineOverview.backendNote && (
                 <p className="rounded-xl border border-amber-200 bg-amber-50 p-2.5 text-xs text-amber-900">
                   {offlineOverview.backendNote}
@@ -721,7 +845,7 @@ export function SettingsScreen({
                 <p className="font-mono text-[11px] text-stone-600">
                   {translateOverview.activeModel?.filename ?? DEFAULT_NLLB_TRANSLATE_MODEL.filename}
                 </p>
-                <p className="text-[11px] text-stone-500">
+                  <p className="text-[11px] text-stone-500">
                   Status:{" "}
                   {translateOverview.activeModelInstalled
                     ? translateOverview.loadedFilename ===
@@ -731,6 +855,71 @@ export function SettingsScreen({
                     : "Not installed — import or download a quantized NLLB or GGUF model"}
                 </p>
               </div>
+
+              {translateManifestModels.length > 0 && (
+                <div className="space-y-1.5">
+                  <p className="text-[11px] font-semibold uppercase tracking-wide text-stone-500">
+                    Manifest Translation Models ({translateManifestModels.length})
+                  </p>
+                  <div className="space-y-1.5">
+                    {translateManifestModels.map((model) => {
+                      const isActive = translateOverview.activeModel?.id === model.id;
+                      const diskSize = getInstalledFileSize(
+                        translateOverview.installedFiles,
+                        model.filename
+                      );
+                      const isInstalledFile = Boolean(diskSize);
+                      const sizeLabel = formatMb(diskSize ?? model.sizeBytes);
+                      return (
+                        <div
+                          key={model.id}
+                          className={`flex items-center justify-between gap-2 rounded-xl border p-2.5 text-xs ${
+                            isActive
+                              ? "border-teal-300 bg-teal-50/60"
+                              : "border-stone-200 bg-white"
+                          }`}
+                        >
+                          <div className="min-w-0 flex-1">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <p className="truncate font-semibold text-stone-900">
+                                {model.name}
+                              </p>
+                              {isActive && (
+                                <span className="rounded-full bg-teal-700 px-2 py-0.5 text-[10px] font-semibold text-white">
+                                  Active
+                                </span>
+                              )}
+                              <span
+                                className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${
+                                  isInstalledFile
+                                    ? "bg-emerald-50 text-emerald-800"
+                                    : "bg-stone-100 text-stone-500"
+                                }`}
+                              >
+                                {isInstalledFile ? "Installed" : "Not installed"}
+                              </span>
+                            </div>
+                            <p className="mt-0.5 truncate font-mono text-[11px] text-stone-500">
+                              {model.filename} · {model.runtime}
+                              {sizeLabel ? ` · ${sizeLabel}` : ""}
+                            </p>
+                          </div>
+                          {!isActive && isInstalledFile && (
+                            <button
+                              type="button"
+                              disabled={Boolean(translateModelBusy)}
+                              onClick={() => void handleSelectActiveTranslateModel(model)}
+                              className="min-h-8 shrink-0 rounded-lg border border-teal-300 bg-white px-2.5 text-[11px] font-semibold text-teal-800 hover:bg-teal-50 disabled:opacity-50"
+                            >
+                              Set active
+                            </button>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
 
               {!translateOverview.nativeBackendReady && translateOverview.backendNote && (
                 <p className="rounded-xl border border-amber-200 bg-amber-50 p-2.5 text-xs text-amber-900">
