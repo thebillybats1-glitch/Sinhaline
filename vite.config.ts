@@ -69,8 +69,8 @@ export default defineConfig({
         scope: "/",
         display: "standalone",
         orientation: "portrait",
-        theme_color: "#0f766e",
-        background_color: "#fafaf9",
+        theme_color: "#000000",
+        background_color: "#000000",
         categories: ["travel", "utilities", "education"],
         icons: [
           {

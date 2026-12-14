@@ -44,17 +44,17 @@ export function HistoryScreen({
   };
 
   return (
-    <div className="flex h-full flex-col bg-stone-50">
-      <header className="flex items-center justify-between border-b border-stone-200 bg-white px-3 pb-2.5 pt-[max(0.625rem,env(safe-area-inset-top))]">
+    <div className="flex h-full flex-col bg-[var(--bg)]">
+      <header className="flex items-center justify-between border-b border-[var(--border)] bg-[var(--bg-elev)] px-3 pb-2.5 pt-[max(0.625rem,env(safe-area-inset-top))]">
         <button
           type="button"
           onClick={onBack}
           aria-label="Back to conversation"
-          className="flex h-11 min-w-11 items-center justify-center rounded-xl text-stone-700 hover:bg-stone-100"
+          className="flex h-11 min-w-11 items-center justify-center rounded-[var(--radius-sm)] text-[var(--text-sec)] hover:bg-[var(--bg-card-2)]"
         >
           <ArrowLeft className="h-5 w-5" />
         </button>
-        <h1 className="text-base font-semibold text-stone-900">Conversations</h1>
+        <h1 className="text-base font-semibold text-[var(--text)]">Conversations</h1>
         <div className="w-11" />
       </header>
 
@@ -62,9 +62,9 @@ export function HistoryScreen({
         {/* New Conversation Form */}
         <form
           onSubmit={handleCreate}
-          className="space-y-3 rounded-2xl border border-stone-200 bg-white p-4 shadow-xs"
+          className="space-y-3 rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--bg-card)] p-4 shadow-xs"
         >
-          <h2 className="text-sm font-semibold text-stone-900">
+          <h2 className="text-sm font-semibold text-[var(--text)]">
             Start New Conversation
           </h2>
           <input
@@ -72,7 +72,7 @@ export function HistoryScreen({
             value={title}
             onChange={(e) => setTitle(e.target.value)}
             placeholder="Title (e.g. Tuk-tuk to Fort)"
-            className="min-h-11 w-full rounded-xl border border-stone-300 px-3 text-sm focus:border-teal-600 focus:outline-none"
+            className="min-h-11 w-full rounded-[var(--radius-sm)] border border-[var(--border-strong)] bg-[var(--bg-card-2)] px-3 text-sm text-[var(--text)] focus:border-[var(--accent-primary)] focus:outline-none"
           />
           <input
             type="text"
@@ -84,10 +84,10 @@ export function HistoryScreen({
               }
             }}
             placeholder="Optional context note (helps translation accuracy)"
-            className="min-h-11 w-full rounded-xl border border-stone-300 px-3 text-sm focus:border-teal-600 focus:outline-none"
+            className="min-h-11 w-full rounded-[var(--radius-sm)] border border-[var(--border-strong)] bg-[var(--bg-card-2)] px-3 text-sm text-[var(--text)] focus:border-[var(--accent-primary)] focus:outline-none"
           />
           <div className="space-y-1">
-            <p className="text-[11px] font-medium text-stone-500">
+            <p className="text-[11px] font-medium text-[var(--text-muted)]">
               Scenario presets (sets context + starter reply chips)
             </p>
             <div className="flex flex-wrap gap-1.5">
@@ -104,10 +104,10 @@ export function HistoryScreen({
                       setNote(preset.note);
                       setSelectedPresetId(preset.id);
                     }}
-                    className={`min-h-9 rounded-full border px-3 text-xs font-medium transition ${
+                    className={`min-h-9 rounded-[var(--radius-pill)] border px-3 text-xs font-medium transition ${
                       isSelected
-                        ? "border-teal-700 bg-teal-700 text-white"
-                        : "border-stone-200 bg-stone-50 text-stone-700 hover:bg-stone-100"
+                        ? "border-[var(--cta-bg)] bg-[var(--cta-bg)] text-[var(--cta-text)]"
+                        : "border-[var(--border)] bg-[var(--bg-card-2)] text-[var(--text-sec)] hover:bg-[var(--nav-active-bg)]"
                     }`}
                   >
                     + {preset.label}
@@ -118,7 +118,7 @@ export function HistoryScreen({
           </div>
           <button
             type="submit"
-            className="flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-teal-700 text-sm font-semibold text-white hover:bg-teal-800"
+            className="flex h-12 w-full items-center justify-center gap-2 rounded-[var(--radius-pill)] bg-[var(--cta-bg)] text-sm font-semibold text-[var(--cta-text)] hover:bg-[var(--cta-hover)]"
           >
             <Plus className="h-4 w-4" />
             <span>New Conversation</span>
@@ -127,7 +127,7 @@ export function HistoryScreen({
 
         {/* Saved Conversations */}
         <div className="space-y-2">
-          <h2 className="px-1 text-xs font-semibold uppercase tracking-wide text-stone-500">
+          <h2 className="px-1 text-xs font-semibold uppercase tracking-wide text-[var(--text-muted)]">
             History ({conversations.length})
           </h2>
 
@@ -138,23 +138,23 @@ export function HistoryScreen({
             return (
               <div
                 key={conv.id}
-                className={`flex items-center gap-2 rounded-2xl border p-2 ${
+                className={`flex items-center gap-2 rounded-[var(--radius-md)] border p-2 ${
                   isActive
-                    ? "border-teal-500 bg-teal-50/60"
-                    : "border-stone-200 bg-white"
+                    ? "border-[var(--accent-primary)] bg-[var(--bg-card-2)]"
+                    : "border-[var(--border)] bg-[var(--bg-card)]"
                 }`}
               >
                 <button
                   type="button"
                   onClick={() => onSelectConversation(conv.id)}
-                  className="flex min-h-12 flex-1 items-center gap-3 rounded-xl px-2 text-left"
+                  className="flex min-h-12 flex-1 items-center gap-3 rounded-[var(--radius-sm)] px-2 text-left"
                 >
-                  <MessageSquare className="h-5 w-5 shrink-0 text-teal-700" />
+                  <MessageSquare className="h-5 w-5 shrink-0 text-[var(--accent-primary)]" />
                   <div className="min-w-0 flex-1">
-                    <p className="truncate text-sm font-semibold text-stone-900">
+                    <p className="truncate text-sm font-semibold text-[var(--text)]">
                       {conv.title}
                     </p>
-                    <p className="truncate text-xs text-stone-500">
+                    <p className="truncate text-xs text-[var(--text-sec)]">
                       {conv.turns.length} turn{conv.turns.length === 1 ? "" : "s"}
                       {conv.note ? ` · ${conv.note}` : ""}
                     </p>
@@ -169,14 +169,14 @@ export function HistoryScreen({
                         setConfirmDeleteId(null);
                         onDeleteConversation(conv.id);
                       }}
-                      className="min-h-11 rounded-xl bg-rose-600 px-3 text-xs font-semibold text-white"
+                      className="min-h-11 rounded-[var(--radius-pill)] bg-[var(--accent-alert)] px-3 text-xs font-semibold text-white"
                     >
                       Delete
                     </button>
                     <button
                       type="button"
                       onClick={() => setConfirmDeleteId(null)}
-                      className="min-h-11 rounded-xl bg-stone-100 px-2.5 text-xs font-medium text-stone-700"
+                      className="min-h-11 rounded-[var(--radius-pill)] bg-[var(--bg-card-2)] px-2.5 text-xs font-medium text-[var(--text-sec)]"
                     >
                       Cancel
                     </button>
@@ -186,7 +186,7 @@ export function HistoryScreen({
                     type="button"
                     onClick={() => setConfirmDeleteId(conv.id)}
                     aria-label={`Delete ${conv.title}`}
-                    className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl text-stone-400 hover:bg-rose-50 hover:text-rose-600"
+                    className="flex h-12 w-12 shrink-0 items-center justify-center rounded-[var(--radius-sm)] text-[var(--text-muted)] hover:bg-[var(--bg-card-2)] hover:text-[var(--accent-alert)]"
                   >
                     <Trash2 className="h-5 w-5" />
                   </button>

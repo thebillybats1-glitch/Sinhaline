@@ -61,7 +61,7 @@ export interface SinhalineOfflineTranslatePlugin {
 }
 
 const WEB_UNSUPPORTED_ERROR =
-  "On-device neural translation models (NLLB-200 / GGUF) run inside the Sinhaline Capacitor Android app. Rule-based Singlish & phrasebook fallback remains active on web.";
+  "On-device neural translation models (NLLB-200 / GGUF / LiteRT-LM) run inside the Sinhaline Capacitor Android app. Rule-based Singlish & phrasebook fallback remains active on web.";
 
 const webFallbackPlugin: SinhalineOfflineTranslatePlugin = {
   async getStatus(): Promise<OfflineTranslateStatusResult> {

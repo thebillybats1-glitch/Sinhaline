@@ -3,8 +3,8 @@
 Sinhaline uses a **three-tier translation fallback chain** so conversations never break when mobile data drops:
 
 1. **Online LLM (`/api/translate-and-suggest`, `/api/to-sinhala`):** Gemini / Anthropic with full conversation history and Singlish nuance.
-2. **Offline Layer 2 (Pluggable Local Model in `filesDir/models/`):** Quantized **NLLB-200-distilled-600M** (`nllb-onnx` / `nllb-ct2`, `sin_Sinh` ↔ `eng_Latn`) today, or a future **fine-tuned Singlish/Sinhala GGUF model** (`gguf-llm`) — swappable via `manifest.json` with **zero TypeScript code changes**.
-3. **Offline Layer 1 (Zero-Model Immediate Fallback — Active Now):** Rule-based Sinhala Unicode → Singlish transliteration ([`lib/llm/offline/sinhala-transliterate.ts`](../lib/llm/offline/sinhala-transliterate.ts)) + curated Sri Lanka phrasebook/glossary covering all 5 presets, numbers/prices, tuk-tuk, directions, and common replies ([`lib/llm/offline/offline-phrasebook.ts`](../lib/llm/offline/offline-phrasebook.ts)).
+2. **Offline Layer 2 (Pluggable Local Model in `filesDir/models/`):** Quantized **NLLB-200-distilled-600M** (`nllb-onnx` / `nllb-ct2`, `sin_Sinh` ↔ `eng_Latn`), a **fine-tuned Singlish/Sinhala GGUF model** (`gguf-llm`), or **LiteRT-LM** (`.litertlm`, `litert-lm`) — swappable via `manifest.json` with **zero TypeScript code changes**.
+3. **Offline Layer 1 (Zero-Model Immediate Fallback — Active Now):** Rule-based Sinhala Unicode → Singlish transliteration ([`lib/llm/offline/sinhala-transliterate.ts`](../lib/llm/offline/sinhala-transliterate.ts)), curated Sri Lanka phrasebook/glossary ([`lib/llm/offline/offline-phrasebook.ts`](../lib/llm/offline/offline-phrasebook.ts)), and exact + FTS5 Colombo slang retrieval ([`lib/llm/offline/colombo-slang.ts`](../lib/llm/offline/colombo-slang.ts) & [`ColomboSlangFtsStore.kt`](../android/app/src/main/java/lk/sinhaline/app/translate/ColomboSlangFtsStore.kt)).
 
 ---
 

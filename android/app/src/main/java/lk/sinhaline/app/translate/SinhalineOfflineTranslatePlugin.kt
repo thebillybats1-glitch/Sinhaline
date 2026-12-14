@@ -68,8 +68,17 @@ class SinhalineOfflineTranslatePlugin : Plugin() {
     @Volatile
     private var loadedRuntime: String? = null
 
+    override fun load() {
+        super.load()
+        try {
+            registerBackend(LiteRtLmTranslateBackend(context))
+        } catch (_: Exception) {
+            // Keep plugin usable even if context is unavailable during early initialization
+        }
+    }
+
     /**
-     * Register a compiled native translation backend (e.g. `nllb-onnx`, `nllb-ct2`, `gguf-llm`)
+     * Register a compiled native translation backend (e.g. `nllb-onnx`, `nllb-ct2`, `gguf-llm`, `litert-lm`)
      * once linked in `android/app/build.gradle` / CMake on your main PC.
      */
     fun registerBackend(backend: NativeTranslateBackend) {
@@ -144,7 +153,7 @@ class SinhalineOfflineTranslatePlugin : Plugin() {
                 if (!ready) {
                     ret.put(
                         "backendNote",
-                        "No native translation runtime (NLLB ONNX/CT2 or llama.cpp GGUF) is linked in this APK yet. Layer 1 phrasebook + Singlish fallback remains active."
+                        "No native translation runtime (NLLB ONNX/CT2, llama.cpp GGUF, or LiteRT-LM) is linked in this APK yet. Layer 1 phrasebook + Singlish fallback remains active."
                     )
                 }
 

@@ -1,4 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  BookOpen,
+  Clock,
+  MessageSquare,
+  MessageSquarePlus,
+  Moon,
+  Settings,
+  Sun
+} from "lucide-react";
 import type {
   AppSettings,
   Conversation,
@@ -8,6 +17,7 @@ import type {
   PresetId,
   ReplyRegister,
   SuggestedReply,
+  ThemeMode,
   Turn,
   VadBackend,
   VadSensitivity
@@ -241,9 +251,52 @@ export function App() {
     saveActiveConversationId(activeConversation.id);
   }, [activeConversation.id]);
 
+  const [isDarkTheme, setIsDarkTheme] = useState<boolean>(() => {
+    if (settings.themeMode === "dark") return true;
+    if (settings.themeMode === "light") return false;
+    return typeof window !== "undefined" && typeof window.matchMedia === "function"
+      ? window.matchMedia("(prefers-color-scheme: dark)").matches
+      : true;
+  });
+
   useEffect(() => {
     saveSettings(settings);
   }, [settings]);
+
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    const mq =
+      typeof window !== "undefined" && typeof window.matchMedia === "function"
+        ? window.matchMedia("(prefers-color-scheme: dark)")
+        : null;
+
+    const applyTheme = () => {
+      const dark =
+        settings.themeMode === "dark" ||
+        (settings.themeMode === "system" && Boolean(mq?.matches));
+      setIsDarkTheme(dark);
+      document.documentElement.dataset.theme = dark ? "dark" : "light";
+      const metaTheme = document.querySelector('meta[name="theme-color"]:not([media])');
+      if (metaTheme) {
+        metaTheme.setAttribute("content", dark ? "#000000" : "#F8F9FB");
+      }
+    };
+
+    applyTheme();
+    if (settings.themeMode !== "system" || !mq) return;
+
+    if (typeof mq.addEventListener === "function") {
+      mq.addEventListener("change", applyTheme);
+      return () => mq.removeEventListener("change", applyTheme);
+    }
+    mq.addListener(applyTheme);
+    return () => mq.removeListener(applyTheme);
+  }, [settings.themeMode]);
+
+  const handleCycleTheme = useCallback(() => {
+    const nextTheme: ThemeMode = isDarkTheme ? "light" : "dark";
+    setSettings((prev) => ({ ...prev, themeMode: nextTheme }));
+  }, [isDarkTheme]);
 
   useEffect(() => {
     return subscribeNetworkStatus(setIsOnline);
@@ -1287,25 +1340,155 @@ export function App() {
   const liveGeminiAvailable =
     health === null || health.availableEngines.includes("gemini-flash-audio");
 
+  const screenLabel =
+    screen === "conversation"
+      ? "Live Thread"
+      : screen === "reply"
+        ? "Reply Composer"
+        : screen === "history"
+          ? "Conversations"
+          : "Settings";
+
   return (
-    <div className="mx-auto flex h-full w-full max-w-md flex-col bg-stone-50 shadow-sm sm:border-x sm:border-stone-200">
+    <div className="app-shell">
+      <aside className="sidebar-nav" aria-label="Primary navigation">
+        <div className="flex items-center gap-2.5 px-2 py-1.5">
+          <span className="brand-mark">
+            <svg width="20" height="20" viewBox="0 0 512 512" fill="none" aria-hidden="true">
+              <rect width="512" height="512" rx="116" fill="var(--accent-primary)" />
+              <path
+                d="M116 172C116 141.072 141.072 116 172 116H340C370.928 116 396 141.072 396 172V296C396 326.928 370.928 352 340 352H228L152 406C145.373 410.733 136 405.997 136 397.858V352H172C141.072 352 116 326.928 116 296V172Z"
+                fill="#ffffff"
+              />
+              <circle cx="378" cy="134" r="24" fill="var(--accent-score)" />
+            </svg>
+          </span>
+          <div className="min-w-0">
+            <div className="truncate text-sm font-bold text-[var(--text)]">Sinhaline</div>
+            <div className="truncate font-mono text-[10px] text-[var(--text-muted)]">SI ↔ EN</div>
+          </div>
+        </div>
+        <div className="nav-section-label">Workspace</div>
+        <button
+          type="button"
+          onClick={() => setScreen("conversation")}
+          aria-current={screen === "conversation" ? "page" : undefined}
+          className="nav-item"
+        >
+          <MessageSquare className="h-4 w-4 shrink-0" />
+          <span>Conversation</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            setErrorState(null);
+            setScreen("reply");
+          }}
+          aria-current={screen === "reply" ? "page" : undefined}
+          className="nav-item"
+        >
+          <MessageSquarePlus className="h-4 w-4 shrink-0" />
+          <span>Reply</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setScreen("history")}
+          aria-current={screen === "history" ? "page" : undefined}
+          className="nav-item"
+        >
+          <Clock className="h-4 w-4 shrink-0" />
+          <span>History</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setShowPhrasebook(true)}
+          aria-current={showPhrasebook ? "page" : undefined}
+          className="nav-item"
+        >
+          <BookOpen className="h-4 w-4 shrink-0" />
+          <span>Phrasebook</span>
+        </button>
+        <div className="nav-section-label">System</div>
+        <button
+          type="button"
+          onClick={() => setScreen("settings")}
+          aria-current={screen === "settings" ? "page" : undefined}
+          className="nav-item"
+        >
+          <Settings className="h-4 w-4 shrink-0" />
+          <span>Settings</span>
+        </button>
+      </aside>
+
+      <header className="topbar">
+        <div className="flex min-w-0 items-center gap-2">
+          <span className="brand-mark">
+            <svg width="20" height="20" viewBox="0 0 512 512" fill="none" aria-hidden="true">
+              <rect width="512" height="512" rx="116" fill="var(--accent-primary)" />
+              <path
+                d="M116 172C116 141.072 141.072 116 172 116H340C370.928 116 396 141.072 396 172V296C396 326.928 370.928 352 340 352H228L152 406C145.373 410.733 136 405.997 136 397.858V352H172C141.072 352 116 326.928 116 296V172Z"
+                fill="#ffffff"
+              />
+              <circle cx="378" cy="134" r="24" fill="var(--accent-score)" />
+            </svg>
+          </span>
+          <div className="min-w-0">
+            <div className="truncate text-sm font-semibold text-[var(--text)]">
+              Sinhaline
+            </div>
+            <div id="desktop-crumb" className="truncate font-mono text-[10px] text-[var(--text-muted)]">
+              {screenLabel} · {effectiveRoute}
+            </div>
+          </div>
+        </div>
+
+        <div className="topbar-actions">
+          <span className="offline-pill">
+            <span
+              className="offline-dot"
+              style={{
+                background:
+                  effectiveRoute === "offline" ? "var(--accent-score)" : "var(--green)"
+              }}
+            />
+            <span>{effectiveRoute === "offline" ? "Offline" : isOnline ? "Online" : "Offline"}</span>
+          </span>
+          <button
+            type="button"
+            onClick={handleCycleTheme}
+            aria-label={isDarkTheme ? "Switch to light theme" : "Switch to dark theme"}
+            className="icon-btn"
+          >
+            {isDarkTheme ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+          </button>
+          <button
+            type="button"
+            onClick={() => setScreen(screen === "settings" ? "conversation" : "settings")}
+            aria-label="Open settings"
+            className="icon-btn"
+          >
+            <Settings className="h-4 w-4" />
+          </button>
+        </div>
+      </header>
+
       {storageWarning && (
         <div
           role="status"
-          className="flex shrink-0 items-start justify-between gap-2 border-b border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-950"
+          className="flex shrink-0 items-start justify-between gap-2 border-b border-[var(--border)] bg-[var(--bg-card-2)] px-3 py-2 text-xs text-[var(--accent-score)]"
         >
           <p className="leading-snug">{storageWarning}</p>
           <button
             type="button"
             onClick={() => setStorageWarning(null)}
             aria-label="Dismiss storage warning"
-            className="shrink-0 rounded px-1.5 py-0.5 font-semibold text-amber-800 hover:bg-amber-100"
+            className="shrink-0 rounded-[var(--radius-xs)] px-1.5 py-0.5 font-semibold text-[var(--text)] hover:bg-[var(--nav-active-bg)]"
           >
             Dismiss
           </button>
         </div>
       )}
-      <div className="min-h-0 flex-1">
+      <div className="main-content min-h-0 flex-1">
       {screen === "conversation" && (
         <ConversationScreen
           conversation={activeConversation}
@@ -1437,6 +1620,48 @@ export function App() {
         />
       )}
       </div>
+
+      <nav className="bottom-nav" aria-label="Bottom navigation">
+        <button
+          type="button"
+          onClick={() => setScreen("conversation")}
+          aria-current={screen === "conversation" ? "page" : undefined}
+          className="bottom-nav-btn"
+        >
+          <MessageSquare className="h-4 w-4" />
+          <span>Thread</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            setErrorState(null);
+            setScreen("reply");
+          }}
+          aria-current={screen === "reply" ? "page" : undefined}
+          className="bottom-nav-btn"
+        >
+          <MessageSquarePlus className="h-4 w-4" />
+          <span>Reply</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setScreen("history")}
+          aria-current={screen === "history" ? "page" : undefined}
+          className="bottom-nav-btn"
+        >
+          <Clock className="h-4 w-4" />
+          <span>History</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setShowPhrasebook(true)}
+          aria-current={showPhrasebook ? "page" : undefined}
+          className="bottom-nav-btn"
+        >
+          <BookOpen className="h-4 w-4" />
+          <span>Phrasebook</span>
+        </button>
+      </nav>
     </div>
   );
 }

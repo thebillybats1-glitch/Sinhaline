@@ -445,3 +445,103 @@ describe("CapacitorOfflineModelTranslator web fallback", () => {
     expect(state.loadedFilename).toBe(DEFAULT_NLLB_TRANSLATE_MODEL.filename);
   });
 });
+
+describe("LiteRT-LM runtime support & Colombo slang exact + FTS5 retrieval", () => {
+  it("supports litert-lm in OfflineModelRuntimeSchema, runtime inference, and model import", async () => {
+    const parsedManifest = upsertManifestModel(createDefaultManifest(), {
+      id: "sinhaline-litert-int4",
+      kind: "translate",
+      runtime: "litert-lm",
+      name: "Sinhaline LiteRT-LM INT4",
+      filename: "sinhaline-translate-int4.litertlm",
+      version: "litert-lm-int4",
+      quantization: "int4",
+      language: "si-en"
+    });
+    expect(parsedManifest.models.some((m) => m.runtime === "litert-lm")).toBe(true);
+
+    const { plugin, state } = createMockTranslatePlugin({
+      supportedRuntimes: ["nllb-ct2", "nllb-onnx", "gguf-llm", "litert-lm"]
+    });
+    const manager = new OfflineTranslateModelManager(plugin);
+    await manager.importTranslateModel({
+      entry: { filename: "sinhaline-gemma3-1b-int4.litertlm" },
+      setActive: true
+    });
+    const overview = await manager.getOverview();
+    expect(overview.activeModel?.runtime).toBe("litert-lm");
+    expect(overview.activeModel?.filename).toBe("sinhaline-gemma3-1b-int4.litertlm");
+
+    const translator = manager.getTranslator();
+    const out = await translator.translateSiToEn("මචං කොහොමද?");
+    expect(state.loadedRuntime).toBe("litert-lm");
+    expect(out.englishText.length).toBeGreaterThan(0);
+
+    const backendPath = path.resolve(
+      "android/app/src/main/java/lk/sinhaline/app/translate/LiteRtLmTranslateBackend.kt"
+    );
+    const slangStorePath = path.resolve(
+      "android/app/src/main/java/lk/sinhaline/app/translate/ColomboSlangFtsStore.kt"
+    );
+    expect(fs.existsSync(backendPath)).toBe(true);
+    expect(fs.existsSync(slangStorePath)).toBe(true);
+    expect(fs.readFileSync(backendPath, "utf8")).toContain("runtimeId: String = \"litert-lm\"");
+    expect(fs.readFileSync(slangStorePath, "utf8")).toContain("USING fts5");
+  });
+
+  it("matches exact phrasebook & Colombo slang with provenance and FTS5 retrieval", async () => {
+    const {
+      COLOMBO_SLANG_CORPUS,
+      createColomboSlangRetriever,
+      matchExactPhraseOrSlang,
+      searchColomboSlangFts
+    } = await import("../lib/llm/offline/index.js");
+    const { filterPhrasebookEntries } = await import("../src/components/PhrasebookDrawer.js");
+    const { OFFLINE_PHRASEBOOK } = await import("../lib/llm/offline/offline-phrasebook.js");
+
+    expect(COLOMBO_SLANG_CORPUS.length).toBeGreaterThanOrEqual(15);
+
+    const exactSlang = matchExactPhraseOrSlang("  AULAK NA! ");
+    expect(exactSlang?.exact).toBe(true);
+    expect(exactSlang?.provenance.source).toBe("colombo-slang");
+    expect(exactSlang?.provenance.register).toBe("casual");
+    expect(exactSlang?.entry.english).toContain("no problem");
+
+    const exactPhrase = matchExactPhraseOrSlang("මීටරේට යන්න පුළුවන්ද?");
+    expect(exactPhrase?.exact).toBe(true);
+    expect(exactPhrase?.provenance.source).toBe("phrasebook");
+    expect(exactPhrase?.provenance.register).toBe("polite");
+
+    const retriever = await createColomboSlangRetriever();
+    try {
+      const hits = await retriever.search("machan scene eka", { limit: 3 });
+      expect(hits.length).toBeGreaterThan(0);
+      expect(hits.some((h) => h.entry.id === "cmb_machan" || h.entry.id === "cmb_scene_eka")).toBe(true);
+    } finally {
+      retriever.close();
+    }
+
+    const ftsDirect = await searchColomboSlangFts("patta traffic");
+    expect(ftsDirect.some((r) => r.entry.id === "cmb_patta")).toBe(true);
+
+    const drawerMatches = filterPhrasebookEntries(OFFLINE_PHRASEBOOK, { query: "machan" });
+    expect(drawerMatches.some((e) => e.id === "cmb_machan")).toBe(true);
+
+    const pipeline = new OfflineTranslationPipeline();
+    const slangRes = await pipeline.translateAndSuggest({
+      sinhalaText: "සිරාවට",
+      history: []
+    });
+    expect(slangRes.isUncertain).toBe(false);
+    expect(slangRes.englishText).toContain("seriously");
+    expect(slangRes.matchProvenance?.source).toBe("colombo-slang");
+    expect(slangRes.matchProvenance?.register).toBe("casual");
+
+    const toSiRes = await pipeline.toSinhala({
+      englishText: "bro / buddy / mate",
+      register: "casual",
+      history: []
+    });
+    expect(toSiRes.sinhalaText).toBe("මචං");
+  });
+});

@@ -11,6 +11,11 @@ import type {
 } from "../../../shared/types.js";
 import type { OfflineModelTranslator } from "./model-translator.js";
 import {
+  matchExactPhraseOrSlang,
+  searchColomboSlangFts,
+  type PhraseMatchProvenance
+} from "./colombo-slang.js";
+import {
   extractGlossaryHints,
   getOfflineSuggestedReplies,
   inferCategoryFromNote,
@@ -28,6 +33,7 @@ export type OfflineTranslationEngine = "offline-model" | "offline-rules";
 export interface OfflineTranslateAndSuggestResult extends TranslateAndSuggestResponse {
   translationEngine: OfflineTranslationEngine;
   singlishText?: string;
+  matchProvenance?: PhraseMatchProvenance;
 }
 
 export interface OfflineToSinhalaResult extends ToSinhalaResponse {
@@ -148,17 +154,44 @@ export class OfflineTranslationPipeline {
       }
     }
 
-    // Layer 1: Immediate phrasebook + glossary + Singlish transliteration
-    const phraseMatch = matchSinhalaPhrase(sinhalaSource);
+    // Layer 1: Exact phrasebook/slang match first, then fuzzy phrasebook + FTS5 slang + glossary
+    const exactMatch = matchExactPhraseOrSlang(sinhalaSource);
+    const phraseMatch = exactMatch ?? matchSinhalaPhrase(sinhalaSource);
+    const slangFtsHits = !exactMatch
+      ? await searchColomboSlangFts(sinhalaSource, { limit: 3 }).catch(() => [])
+      : [];
     const glossary = extractGlossaryHints(sinhalaSource);
     const category: PhraseCategory | null =
-      phraseMatch?.entry.category ?? glossary.inferredCategory ?? noteCategory;
+      phraseMatch?.entry.category ??
+      slangFtsHits[0]?.entry.category ??
+      glossary.inferredCategory ??
+      noteCategory;
 
     let englishBody: string;
     let isUncertain: boolean;
     let uncertaintyNote: string | undefined;
 
-    if (phraseMatch && (phraseMatch.exact || phraseMatch.score >= 0.78)) {
+    if (exactMatch) {
+      englishBody = exactMatch.entry.english;
+      if (glossary.matches.length > 0) {
+        const numberHints = glossary.matches
+          .filter((m) => m.category === "numbers")
+          .map((m) => m.english);
+        if (
+          numberHints.length > 0 &&
+          !numberHints.every((n) => englishBody.toLowerCase().includes(n.toLowerCase()))
+        ) {
+          englishBody = `${englishBody} (${numberHints.join(" ")})`;
+        }
+      }
+      isUncertain = false;
+      const sourceLabel =
+        exactMatch.provenance.source === "colombo-slang"
+          ? "Colombo slang"
+          : "Offline phrasebook";
+      const registerPart = `register: ${exactMatch.provenance.register}`;
+      uncertaintyNote = `${sourceLabel} · ${registerPart} · Singlish: ${singlish}`;
+    } else if (phraseMatch && phraseMatch.score >= 0.78) {
       englishBody = phraseMatch.entry.english;
       if (glossary.matches.length > 0) {
         const numberHints = glossary.matches
@@ -171,20 +204,20 @@ export class OfflineTranslationPipeline {
           englishBody = `${englishBody} (${numberHints.join(" ")})`;
         }
       }
-      isUncertain = !phraseMatch.exact;
-      uncertaintyNote = phraseMatch.exact
-        ? `Offline phrasebook · Singlish: ${singlish}`
-        : `Offline phrasebook match · Singlish: ${singlish}`;
-    } else if (!containsSinhalaScript(sinhalaSource)) {
+      isUncertain = true;
+      uncertaintyNote = `Offline phrasebook match · Singlish: ${singlish}`;
+    } else if (!containsSinhalaScript(sinhalaSource) && slangFtsHits.length === 0) {
       // Already English / Singlish text
       englishBody = sinhalaSource;
       isUncertain = false;
       uncertaintyNote = "Offline mode (no Sinhala script detected).";
     } else {
+      const hintParts = glossary.matches.map((m) => m.english);
+      for (const hit of slangFtsHits) {
+        hintParts.push(`${hit.entry.singlish} (${hit.entry.english}, ${hit.entry.register})`);
+      }
       const hintLine =
-        glossary.matches.length > 0
-          ? `Keywords: ${glossary.matches.map((m) => m.english).join(", ")}`
-          : null;
+        hintParts.length > 0 ? `Keywords: ${hintParts.join(", ")}` : null;
       const phraseHint = phraseMatch
         ? `Closest phrase: ${phraseMatch.entry.english}`
         : null;
@@ -216,7 +249,8 @@ export class OfflineTranslationPipeline {
     return {
       ...validated,
       translationEngine: "offline-rules",
-      singlishText: singlish
+      singlishText: singlish,
+      ...(exactMatch ? { matchProvenance: exactMatch.provenance } : {})
     };
   }
 
@@ -225,7 +259,7 @@ export class OfflineTranslationPipeline {
   ): Promise<OfflineToSinhalaResult> {
     const req = ToSinhalaRequestSchema.parse(input);
 
-    // Layer 2: Pluggable on-device neural translation model (NLLB-200 / GGUF)
+    // Layer 2: Pluggable on-device neural translation model (NLLB-200 / GGUF / LiteRT-LM)
     if (this.modelTranslator) {
       try {
         if (await this.modelTranslator.isReady()) {
@@ -257,8 +291,9 @@ export class OfflineTranslationPipeline {
       }
     }
 
-    // Layer 1: Bi-directional Sri Lanka phrasebook match
-    const match = matchEnglishPhrase(req.englishText);
+    // Layer 1: Exact phrasebook/slang match first, then bi-directional phrasebook match
+    const exactMatch = matchExactPhraseOrSlang(req.englishText);
+    const match = exactMatch ?? matchEnglishPhrase(req.englishText);
     if (match) {
       const validated = ToSinhalaResponseSchema.parse({
         sinhalaText: match.entry.sinhala,

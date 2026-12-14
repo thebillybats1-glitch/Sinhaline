@@ -11,7 +11,8 @@ export const OfflineModelRuntimeSchema = z.enum([
   "whisper-ggml",
   "nllb-onnx",
   "nllb-ct2",
-  "gguf-llm"
+  "gguf-llm",
+  "litert-lm"
 ]);
 export type OfflineModelRuntime = z.infer<typeof OfflineModelRuntimeSchema>;
 

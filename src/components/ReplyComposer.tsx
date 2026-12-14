@@ -208,25 +208,25 @@ export function ReplyComposer({
 
   if (fullscreenCard && sinhalaText) {
     return (
-      <div className="flex h-full flex-col justify-between bg-stone-950 px-5 pb-[max(1.5rem,env(safe-area-inset-bottom))] pt-[max(1.5rem,env(safe-area-inset-top))] text-white">
+      <div className="flex h-full flex-col justify-between bg-[var(--bg-deep)] px-5 pb-[max(1.5rem,env(safe-area-inset-bottom))] pt-[max(1.5rem,env(safe-area-inset-top))] text-[var(--text)]">
         <div className="flex items-center justify-between gap-2">
-          <span className="rounded-full bg-stone-800 px-3 py-1 text-xs text-stone-300">
+          <span className="rounded-full bg-[var(--bg-card-2)] px-3 py-1 text-xs text-[var(--text-sec)]">
             Show to other person
           </span>
           <div className="flex items-center gap-2">
             <button
               type="button"
               onClick={handleToggleSpeak}
-              className="inline-flex h-11 items-center gap-1.5 rounded-xl bg-stone-800 px-3 text-xs font-medium text-white"
+              className="inline-flex h-11 items-center gap-1.5 rounded-[var(--radius-sm)] bg-[var(--bg-card-2)] px-3 text-xs font-medium text-[var(--text)]"
             >
               {isSpeaking ? (
                 <>
-                  <VolumeX className="h-4 w-4 text-rose-300" />
+                  <VolumeX className="h-4 w-4 text-[var(--accent-alert)]" />
                   <span>Stop</span>
                 </>
               ) : (
                 <>
-                  <Volume2 className="h-4 w-4 text-teal-300" />
+                  <Volume2 className="h-4 w-4 text-[var(--accent-primary)]" />
                   <span>{hasSinhalaVoice ? "Read aloud" : "No Sinhala voice"}</span>
                 </>
               )}
@@ -234,7 +234,7 @@ export function ReplyComposer({
             <button
               type="button"
               onClick={() => setFullscreenCard(false)}
-              className="flex h-11 w-11 items-center justify-center rounded-xl bg-stone-800 text-white"
+              className="flex h-11 w-11 items-center justify-center rounded-[var(--radius-sm)] bg-[var(--bg-card-2)] text-[var(--text)]"
               aria-label="Exit full screen card"
             >
               <Minimize2 className="h-5 w-5" />
@@ -243,15 +243,15 @@ export function ReplyComposer({
         </div>
 
         <div className="my-auto space-y-5 text-center">
-          <p className="font-sinhala text-[32px] font-semibold leading-snug text-white">
+          <p className="font-sinhala text-[32px] font-semibold leading-snug text-[var(--text)]">
             {sinhalaText}
           </p>
           {showSinglish && singlishText && (
-            <p className="text-lg italic text-teal-300">{singlishText}</p>
+            <p className="text-lg italic text-[var(--accent-primary)]">{singlishText}</p>
           )}
-          <p className="text-sm text-stone-400">{englishText}</p>
+          <p className="text-sm text-[var(--text-sec)]">{englishText}</p>
           {ttsNotice && (
-            <p className="mx-auto max-w-xs rounded-xl bg-stone-900 px-3 py-2 text-xs text-amber-300">
+            <p className="mx-auto max-w-xs rounded-[var(--radius-sm)] bg-[var(--bg-card)] px-3 py-2 text-xs text-[var(--accent-score)]">
               {ttsNotice}
             </p>
           )}
@@ -260,7 +260,7 @@ export function ReplyComposer({
         <button
           type="button"
           onClick={handleSave}
-          className="flex h-14 w-full items-center justify-center gap-2 rounded-2xl bg-teal-600 text-base font-semibold text-white"
+          className="flex h-14 w-full items-center justify-center gap-2 rounded-[var(--radius-pill)] bg-[var(--cta-bg)] text-base font-semibold text-[var(--cta-text)] hover:bg-[var(--cta-hover)]"
         >
           <Check className="h-5 w-5" />
           <span>Add to conversation</span>
@@ -270,8 +270,8 @@ export function ReplyComposer({
   }
 
   return (
-    <div className="flex h-full flex-col bg-stone-50">
-      <header className="flex items-center justify-between border-b border-stone-200 bg-white px-3 pb-2.5 pt-[max(0.625rem,env(safe-area-inset-top))]">
+    <div className="flex h-full flex-col bg-[var(--bg)]">
+      <header className="flex items-center justify-between border-b border-[var(--border)] bg-[var(--bg-elev)] px-3 pb-2.5 pt-[max(0.625rem,env(safe-area-inset-top))]">
         <button
           type="button"
           onClick={() => {
@@ -280,20 +280,20 @@ export function ReplyComposer({
             onBack();
           }}
           aria-label="Back to conversation"
-          className="flex h-11 min-w-11 items-center justify-center rounded-xl text-stone-700 hover:bg-stone-100"
+          className="flex h-11 min-w-11 items-center justify-center rounded-[var(--radius-sm)] text-[var(--text-sec)] hover:bg-[var(--bg-card-2)]"
         >
           <ArrowLeft className="h-5 w-5" />
         </button>
-        <h1 className="text-base font-semibold text-stone-900">Reply in Sinhala</h1>
+        <h1 className="text-base font-semibold text-[var(--text)]">Reply in Sinhala</h1>
         <div className="w-11" />
       </header>
 
       <main className="flex-1 space-y-4 overflow-y-auto p-4">
         {/* English Input */}
-        <div className="space-y-2 rounded-2xl border border-stone-200 bg-white p-3.5 shadow-xs">
+        <div className="space-y-2 rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--bg-card)] p-3.5 shadow-xs">
           <label
             htmlFor="reply-english"
-            className="block text-xs font-semibold uppercase tracking-wide text-stone-500"
+            className="block text-xs font-semibold uppercase tracking-wide text-[var(--text-muted)]"
           >
             Your Reply (English)
           </label>
@@ -307,7 +307,7 @@ export function ReplyComposer({
               setEnglishText(e.target.value);
             }}
             placeholder="Type what you want to say in English..."
-            className="w-full rounded-xl border border-stone-300 p-2.5 text-base text-stone-900 focus:border-teal-600 focus:outline-none"
+            className="w-full rounded-[var(--radius-sm)] border border-[var(--border-strong)] bg-[var(--bg-card-2)] p-2.5 text-base text-[var(--text)] focus:border-[var(--accent-primary)] focus:outline-none"
           />
 
           {/* Tone / Register Selector */}
@@ -318,10 +318,10 @@ export function ReplyComposer({
                   key={r.id}
                   type="button"
                   onClick={() => void handleRegisterChange(r.id)}
-                  className={`min-h-10 rounded-xl px-3 text-xs font-semibold transition ${
+                  className={`min-h-10 rounded-[var(--radius-pill)] px-3 text-xs font-semibold transition ${
                     register === r.id
-                      ? "bg-teal-700 text-white"
-                      : "border border-stone-200 bg-stone-50 text-stone-700 hover:bg-stone-100"
+                      ? "bg-[var(--cta-bg)] text-[var(--cta-text)]"
+                      : "border border-[var(--border)] bg-[var(--bg-card-2)] text-[var(--text-sec)] hover:bg-[var(--nav-active-bg)]"
                   }`}
                 >
                   {r.label}
@@ -333,7 +333,7 @@ export function ReplyComposer({
               type="button"
               disabled={busy || !englishText.trim()}
               onClick={() => void handleGenerate()}
-              className="inline-flex min-h-10 items-center gap-1.5 rounded-xl bg-stone-900 px-3.5 text-xs font-semibold text-white hover:bg-stone-800 disabled:opacity-50"
+              className="inline-flex min-h-10 items-center gap-1.5 rounded-[var(--radius-pill)] bg-[var(--bg-card-2)] border border-[var(--border-strong)] px-3.5 text-xs font-semibold text-[var(--text)] hover:bg-[var(--nav-active-bg)] disabled:opacity-50"
             >
               <Sparkles className={`h-3.5 w-3.5 ${busy ? "animate-spin" : ""}`} />
               <span>{busy ? "Converting..." : "Translate"}</span>
@@ -342,15 +342,15 @@ export function ReplyComposer({
         </div>
 
         {errorMessage && (
-          <div className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800">
+          <div className="rounded-[var(--radius-sm)] border border-[var(--accent-alert)]/40 bg-[var(--bg-card)] px-3 py-2 text-xs text-[var(--accent-alert)]">
             {errorMessage}
           </div>
         )}
 
         {/* High-Contrast Show Card */}
-        <div className="rounded-3xl border-2 border-teal-700 bg-white p-5 shadow-sm">
+        <div className="rounded-[var(--radius-md)] border-2 border-[var(--accent-primary)] bg-[var(--bg-card)] p-5 shadow-sm">
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-            <span className="text-xs font-semibold uppercase tracking-wide text-teal-800">
+            <span className="text-xs font-semibold uppercase tracking-wide text-[var(--accent-primary)]">
               Show Phone Screen
             </span>
             {sinhalaText && (
@@ -358,15 +358,15 @@ export function ReplyComposer({
                 <button
                   type="button"
                   onClick={handleToggleSpeak}
-                  className={`inline-flex min-h-9 items-center gap-1 rounded-lg px-2.5 text-xs font-medium ${
+                  className={`inline-flex min-h-9 items-center gap-1 rounded-[var(--radius-xs)] px-2.5 text-xs font-medium ${
                     hasSinhalaVoice
-                      ? "bg-stone-100 text-stone-800 hover:bg-stone-200"
-                      : "bg-amber-50 text-amber-800 hover:bg-amber-100"
+                      ? "bg-[var(--bg-card-2)] text-[var(--text)] hover:bg-[var(--nav-active-bg)]"
+                      : "bg-[var(--bg-card-2)] text-[var(--accent-score)] hover:bg-[var(--nav-active-bg)]"
                   }`}
                 >
                   {isSpeaking ? (
                     <>
-                      <VolumeX className="h-3.5 w-3.5 text-rose-600" />
+                      <VolumeX className="h-3.5 w-3.5 text-[var(--accent-alert)]" />
                       <span>Stop</span>
                     </>
                   ) : (
@@ -379,7 +379,7 @@ export function ReplyComposer({
                 <button
                   type="button"
                   onClick={() => setFullscreenCard(true)}
-                  className="inline-flex min-h-9 items-center gap-1 rounded-lg bg-teal-50 px-2.5 text-xs font-medium text-teal-800 hover:bg-teal-100"
+                  className="inline-flex min-h-9 items-center gap-1 rounded-[var(--radius-xs)] bg-[var(--bg-card-2)] px-2.5 text-xs font-medium text-[var(--accent-soft-text)] hover:bg-[var(--nav-active-bg)]"
                 >
                   <Maximize2 className="h-3.5 w-3.5" />
                   <span>Full screen</span>
@@ -390,39 +390,39 @@ export function ReplyComposer({
 
           {sinhalaText ? (
             <div className="space-y-3">
-              <p className="font-sinhala text-[28px] font-semibold leading-snug text-stone-950">
+              <p className="font-sinhala text-[28px] font-semibold leading-snug text-[var(--text)]">
                 {sinhalaText}
               </p>
               {showSinglish && singlishText && (
-                <div className="rounded-xl bg-teal-50 px-3 py-2">
-                  <p className="text-[11px] font-semibold uppercase tracking-wide text-teal-800">
+                <div className="rounded-[var(--radius-sm)] bg-[var(--bg-card-2)] px-3 py-2">
+                  <p className="text-[11px] font-semibold uppercase tracking-wide text-[var(--accent-soft-text)]">
                     Read aloud (Singlish)
                   </p>
-                  <p className="mt-0.5 text-base font-medium text-teal-950">
+                  <p className="mt-0.5 text-base font-medium text-[var(--text)]">
                     {singlishText}
                   </p>
                 </div>
               )}
               {ttsNotice && (
-                <p className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+                <p className="rounded-[var(--radius-sm)] border border-[var(--border-strong)] bg-[var(--bg-card-2)] px-3 py-2 text-xs text-[var(--accent-score)]">
                   {ttsNotice}
                 </p>
               )}
             </div>
           ) : (
-            <p className="py-6 text-center text-sm text-stone-400">
+            <p className="py-6 text-center text-sm text-[var(--text-muted)]">
               Type your reply above and tap Translate to show Sinhala script here.
             </p>
           )}
         </div>
       </main>
 
-      <footer className="border-t border-stone-200 bg-white p-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
+      <footer className="border-t border-[var(--border)] bg-[var(--bg-elev)] p-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
         <button
           type="button"
           disabled={!englishText.trim() || !sinhalaText.trim() || busy}
           onClick={handleSave}
-          className="flex h-14 w-full items-center justify-center gap-2 rounded-2xl bg-teal-700 text-base font-semibold text-white hover:bg-teal-800 disabled:opacity-50"
+          className="flex h-14 w-full items-center justify-center gap-2 rounded-[var(--radius-pill)] bg-[var(--cta-bg)] text-base font-semibold text-[var(--cta-text)] hover:bg-[var(--cta-hover)] disabled:opacity-50"
         >
           <Check className="h-5 w-5" />
           <span>Add to conversation</span>

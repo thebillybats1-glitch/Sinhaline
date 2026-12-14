@@ -18,7 +18,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   defaultRegister: "polite",
   vadSensitivity: "balanced",
   apiBaseUrl: "",
-  connectivityMode: "auto"
+  connectivityMode: "auto",
+  themeMode: "system"
 };
 
 export function createConversation(params?: {

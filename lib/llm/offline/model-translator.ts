@@ -51,6 +51,24 @@ export const DEFAULT_GGUF_TRANSLATE_MODEL: OfflineModelEntry = {
   language: "si-en"
 };
 
+export const DEFAULT_LITERT_LM_TRANSLATE_MODEL: OfflineModelEntry = {
+  id: "gemma-3-1b-litert-lm-int4",
+  kind: "translate",
+  runtime: "litert-lm",
+  name: "Sinhaline LiteRT-LM Translator (INT4, SI↔EN)",
+  filename: "sinhaline-translate-int4.litertlm",
+  version: "litert-lm-int4",
+  quantization: "int4",
+  language: "si-en"
+};
+
+export const TRANSLATE_RUNTIME_LABELS: Record<OfflineTranslateRuntime, string> = {
+  "nllb-ct2": "NLLB-200 CTranslate2",
+  "nllb-onnx": "NLLB-200 ONNX",
+  "gguf-llm": "llama.cpp GGUF",
+  "litert-lm": "LiteRT-LM"
+};
+
 export interface OfflineModelTranslator {
   readonly id: string;
   isReady(): Promise<boolean>;
@@ -84,15 +102,28 @@ export function inferTranslateRuntimeFromFilename(
   filename: string
 ): OfflineTranslateRuntime {
   const lower = filename.toLowerCase();
+  if (
+    lower.endsWith(".litertlm") ||
+    lower.includes("litertlm") ||
+    lower.includes("litert-lm") ||
+    lower.includes("litert_lm")
+  ) {
+    return "litert-lm";
+  }
   if (lower.endsWith(".gguf")) return "gguf-llm";
   if (lower.endsWith(".onnx") || lower.includes("onnx")) return "nllb-onnx";
   return "nllb-ct2";
 }
 
-function isTranslateRuntime(
+export function isTranslateRuntime(
   runtime: string
 ): runtime is OfflineTranslateRuntime {
-  return runtime === "nllb-onnx" || runtime === "nllb-ct2" || runtime === "gguf-llm";
+  return (
+    runtime === "nllb-onnx" ||
+    runtime === "nllb-ct2" ||
+    runtime === "gguf-llm" ||
+    runtime === "litert-lm"
+  );
 }
 
 export class CapacitorOfflineModelTranslator implements OfflineModelTranslator {
@@ -377,7 +408,9 @@ export class OfflineTranslateModelManager {
       params?.entry?.runtime && isTranslateRuntime(params.entry.runtime)
         ? params.entry.runtime
         : inferTranslateRuntimeFromFilename(res.filename);
-    const baseName = res.filename.replace(/\.(gguf|onnx|ct2|bin|zip)$/i, "");
+    const baseName = res.filename.replace(/\.(litertlm|gguf|onnx|ct2|bin|zip)$/i, "");
+    const defaultQuantization =
+      runtime === "gguf-llm" ? "q4_k_m" : runtime === "litert-lm" ? "int4" : "int8";
     const entry: OfflineModelEntry = {
       id:
         params?.entry?.id ??
@@ -387,7 +420,7 @@ export class OfflineTranslateModelManager {
       name: params?.entry?.name ?? res.filename,
       filename: res.filename,
       version: params?.entry?.version ?? "sideloaded",
-      quantization: params?.entry?.quantization ?? (runtime === "gguf-llm" ? "q4_k_m" : "int8"),
+      quantization: params?.entry?.quantization ?? defaultQuantization,
       language: "si-en",
       sizeBytes: res.sizeBytes,
       sha256: res.sha256,

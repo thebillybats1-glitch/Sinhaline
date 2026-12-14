@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import {
   DEFAULT_NLLB_TRANSLATE_MODEL,
+  TRANSLATE_RUNTIME_LABELS,
   type OfflineTranslateOverview
 } from "../../lib/llm/offline/model-translator";
 import {
@@ -26,6 +27,7 @@ import type {
   HealthResponse,
   ReplyRegister,
   TextSize,
+  ThemeMode,
   VadSensitivity
 } from "../../shared/types";
 import { offlineSttManager } from "../lib/offline-stt";
@@ -53,6 +55,11 @@ const CONNECTIVITY_MODES: readonly { id: ConnectivityMode; label: string }[] = [
   { id: "auto", label: "Auto" },
   { id: "online", label: "Online" },
   { id: "offline", label: "Offline" }
+];
+const THEME_MODES: readonly { id: ThemeMode; label: string }[] = [
+  { id: "system", label: "System" },
+  { id: "light", label: "Light" },
+  { id: "dark", label: "AMOLED Dark" }
 ];
 
 export function SettingsScreen({
@@ -425,35 +432,35 @@ export function SettingsScreen({
   };
 
   return (
-    <div className="flex h-full flex-col bg-stone-50">
-      <header className="flex items-center justify-between border-b border-stone-200 bg-white px-3 pb-2.5 pt-[max(0.625rem,env(safe-area-inset-top))]">
+    <div className="flex h-full flex-col bg-[var(--bg)]">
+      <header className="flex items-center justify-between border-b border-[var(--border)] bg-[var(--bg-elev)] px-3 pb-2.5 pt-[max(0.625rem,env(safe-area-inset-top))]">
         <button
           type="button"
           onClick={onBack}
           aria-label="Back to conversation"
-          className="flex h-11 min-w-11 items-center justify-center rounded-xl text-stone-700 hover:bg-stone-100"
+          className="flex h-11 min-w-11 items-center justify-center rounded-[var(--radius-sm)] text-[var(--text-sec)] hover:bg-[var(--bg-card-2)]"
         >
           <ArrowLeft className="h-5 w-5" />
         </button>
-        <h1 className="text-base font-semibold text-stone-900">Settings</h1>
+        <h1 className="text-base font-semibold text-[var(--text)]">Settings</h1>
         <div className="w-11" />
       </header>
 
       <main className="flex-1 space-y-4 overflow-y-auto p-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
         {/* App Brand & Install */}
-        <section className="rounded-2xl border border-stone-200 bg-white p-4 shadow-xs space-y-3">
+        <section className="rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--bg-card)] p-4 shadow-xs space-y-3">
           <div className="flex items-center justify-between gap-3">
             <div className="flex items-center gap-3">
               <SinhalineLogo className="h-10 w-10 shrink-0" />
               <div>
-                <p className="text-sm font-semibold text-stone-900">Sinhaline</p>
-                <p className="text-xs text-stone-500">
+                <p className="text-sm font-semibold text-[var(--text)]">Sinhaline</p>
+                <p className="text-xs text-[var(--text-sec)]">
                   Sinhala & Singlish live translator
                 </p>
               </div>
             </div>
             {isInstalled && (
-              <span className="rounded-full bg-teal-50 px-2.5 py-1 text-[11px] font-semibold text-teal-800">
+              <span className="rounded-full bg-[var(--bg-card-2)] px-2.5 py-1 text-[11px] font-semibold text-[var(--accent-soft-text)]">
                 Installed
               </span>
             )}
@@ -463,7 +470,7 @@ export function SettingsScreen({
             <button
               type="button"
               onClick={() => void onPromptInstall().catch(() => {})}
-              className="flex min-h-11 w-full items-center justify-center gap-2 rounded-xl bg-teal-700 px-4 text-sm font-semibold text-white hover:bg-teal-800"
+              className="flex min-h-11 w-full items-center justify-center gap-2 rounded-[var(--radius-pill)] bg-[var(--cta-bg)] px-4 text-sm font-semibold text-[var(--cta-text)] hover:bg-[var(--cta-hover)]"
             >
               <Download className="h-4 w-4" />
               <span>Install Sinhaline App</span>
@@ -472,24 +479,24 @@ export function SettingsScreen({
         </section>
 
         {/* Backend Status */}
-        <section className="rounded-2xl border border-stone-200 bg-white p-4 shadow-xs space-y-2">
-          <div className="flex items-center gap-2 text-sm font-semibold text-stone-900">
+        <section className="rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--bg-card)] p-4 shadow-xs space-y-2">
+          <div className="flex items-center gap-2 text-sm font-semibold text-[var(--text)]">
             <CheckCircle2
-              className={`h-4 w-4 ${health?.ok ? "text-teal-700" : "text-amber-600"}`}
+              className={`h-4 w-4 ${health?.ok ? "text-[var(--green)]" : "text-[var(--accent-score)]"}`}
             />
             <span>Backend Status</span>
           </div>
           {health ? (
-            <div className="space-y-1 text-xs text-stone-600">
+            <div className="space-y-1 text-xs text-[var(--text-sec)]">
               <p>
                 Speech engines:{" "}
-                <span className="font-medium text-stone-800">
+                <span className="font-medium text-[var(--text)]">
                   {engines.length > 0 ? engines.join(", ") : "None configured"}
                 </span>
               </p>
               <p>
                 Translator LLM:{" "}
-                <span className="font-medium text-stone-800">
+                <span className="font-medium text-[var(--text)]">
                   {health.llmProvider
                     ? `${health.llmProvider} (${health.llmModel})`
                     : "None configured"}
@@ -497,17 +504,17 @@ export function SettingsScreen({
               </p>
             </div>
           ) : (
-            <p className="text-xs text-stone-500">Checking /api/health...</p>
+            <p className="text-xs text-[var(--text-muted)]">Checking /api/health...</p>
           )}
         </section>
 
         {/* Sinhala Voice Read-Aloud Status */}
-        <section className="rounded-2xl border border-stone-200 bg-white p-4 shadow-xs space-y-1.5">
-          <div className="flex items-center gap-2 text-sm font-semibold text-stone-900">
-            <Volume2 className="h-4 w-4 text-teal-700" />
+        <section className="rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--bg-card)] p-4 shadow-xs space-y-1.5">
+          <div className="flex items-center gap-2 text-sm font-semibold text-[var(--text)]">
+            <Volume2 className="h-4 w-4 text-[var(--accent-primary)]" />
             <span>Sinhala Read-Aloud Voice</span>
           </div>
-          <p className="text-xs text-stone-600">
+          <p className="text-xs text-[var(--text-sec)]">
             {ttsStatus.hasSinhalaVoice
               ? `Ready: ${ttsStatus.voiceName} (${ttsStatus.voice?.lang})`
               : ttsStatus.supported
@@ -517,10 +524,10 @@ export function SettingsScreen({
         </section>
 
         {/* Speech Engine */}
-        <section className="rounded-2xl border border-stone-200 bg-white p-4 shadow-xs space-y-2">
+        <section className="rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--bg-card)] p-4 shadow-xs space-y-2">
           <label
             htmlFor="stt-engine-select"
-            className="block text-sm font-semibold text-stone-900"
+            className="block text-sm font-semibold text-[var(--text)]"
           >
             Speech-to-Text Engine
           </label>
@@ -528,7 +535,7 @@ export function SettingsScreen({
             id="stt-engine-select"
             value={settings.sttEngine}
             onChange={(e) => update({ sttEngine: e.target.value })}
-            className="min-h-11 w-full rounded-xl border border-stone-300 bg-white px-3 text-sm text-stone-900 focus:border-teal-600 focus:outline-none"
+            className="min-h-11 w-full rounded-[var(--radius-sm)] border border-[var(--border-strong)] bg-[var(--bg-card-2)] px-3 text-sm text-[var(--text)] focus:border-[var(--accent-primary)] focus:outline-none"
           >
             <option value="">
               Auto ({health?.defaultEngine ?? "server default"})
@@ -542,14 +549,14 @@ export function SettingsScreen({
         </section>
 
         {/* Live Listen (Hands-Free VAD) */}
-        <section className="rounded-2xl border border-stone-200 bg-white p-4 shadow-xs space-y-4">
-          <div className="flex items-center gap-2 text-sm font-semibold text-stone-900">
-            <AudioLines className="h-4 w-4 text-teal-700" />
+        <section className="rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--bg-card)] p-4 shadow-xs space-y-4">
+          <div className="flex items-center gap-2 text-sm font-semibold text-[var(--text)]">
+            <AudioLines className="h-4 w-4 text-[var(--accent-primary)]" />
             <span>Live Listen (Hands-Free)</span>
           </div>
 
           <div className="space-y-1.5">
-            <p className="text-xs font-semibold text-stone-800">
+            <p className="text-xs font-semibold text-[var(--text-sec)]">
               Voice Detection Sensitivity
             </p>
             <div className="grid grid-cols-3 gap-2">
@@ -558,55 +565,55 @@ export function SettingsScreen({
                   key={sens}
                   type="button"
                   onClick={() => update({ vadSensitivity: sens })}
-                  className={`min-h-11 rounded-xl text-xs font-semibold ${
+                  className={`min-h-11 rounded-[var(--radius-pill)] text-xs font-semibold ${
                     settings.vadSensitivity === sens
-                      ? "bg-teal-700 text-white"
-                      : "border border-stone-200 bg-stone-50 text-stone-700"
+                      ? "bg-[var(--cta-bg)] text-[var(--cta-text)]"
+                      : "border border-[var(--border)] bg-[var(--bg-card-2)] text-[var(--text-sec)]"
                   }`}
                 >
                   {VAD_SENSITIVITY_PRESETS[sens].shortLabel}
                 </button>
               ))}
             </div>
-            <p className="text-xs text-stone-500">
+            <p className="text-xs text-[var(--text-muted)]">
               {VAD_SENSITIVITY_PRESETS[settings.vadSensitivity].description}
             </p>
           </div>
 
-          <div className="rounded-xl border border-sky-100 bg-sky-50/70 p-3 text-xs leading-relaxed text-sky-950">
+          <div className="rounded-[var(--radius-sm)] border border-[var(--border)] bg-[var(--bg-card-2)] p-3 text-xs leading-relaxed text-[var(--accent-focus)]">
             <p className="font-semibold">Engine Routing (Silero ONNX VAD)</p>
-            <p className="mt-0.5 text-sky-900">
-              When online, Hold-to-Record uses <span className="font-medium">sinhaspeech-http</span> (Modal) while Live Listen routes locally detected Silero VAD chunks to <span className="font-medium">gemini-flash-audio</span> to separate overlapping EN &amp; SI speech and save Modal credits. When offline, both route to on-device Whisper.
+            <p className="mt-0.5 text-[var(--text-sec)]">
+              When online, Hold-to-Record uses <span className="font-medium text-[var(--text)]">sinhaspeech-http</span> (Modal) while Live Listen routes locally detected Silero VAD chunks to <span className="font-medium text-[var(--text)]">gemini-flash-audio</span> to separate overlapping EN &amp; SI speech and save Modal credits. When offline, both route to on-device Whisper.
             </p>
           </div>
         </section>
 
         {/* Connectivity & Backend URL */}
-        <section className="rounded-2xl border border-stone-200 bg-white p-4 shadow-xs space-y-3">
-          <div className="flex items-center gap-2 text-sm font-semibold text-stone-900">
-            <Globe className="h-4 w-4 text-teal-700" />
+        <section className="rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--bg-card)] p-4 shadow-xs space-y-3">
+          <div className="flex items-center gap-2 text-sm font-semibold text-[var(--text)]">
+            <Globe className="h-4 w-4 text-[var(--accent-primary)]" />
             <span>Connectivity &amp; Backend URL</span>
           </div>
 
           <div className="space-y-1.5">
-            <p className="text-xs font-semibold text-stone-800">Routing Mode</p>
+            <p className="text-xs font-semibold text-[var(--text-sec)]">Routing Mode</p>
             <div className="grid grid-cols-3 gap-2">
               {CONNECTIVITY_MODES.map((mode) => (
                 <button
                   key={mode.id}
                   type="button"
                   onClick={() => update({ connectivityMode: mode.id })}
-                  className={`min-h-11 rounded-xl text-xs font-semibold ${
+                  className={`min-h-11 rounded-[var(--radius-pill)] text-xs font-semibold ${
                     settings.connectivityMode === mode.id
-                      ? "bg-teal-700 text-white"
-                      : "border border-stone-200 bg-stone-50 text-stone-700"
+                      ? "bg-[var(--cta-bg)] text-[var(--cta-text)]"
+                      : "border border-[var(--border)] bg-[var(--bg-card-2)] text-[var(--text-sec)]"
                   }`}
                 >
                   {mode.label}
                 </button>
               ))}
             </div>
-            <p className="text-xs text-stone-500">
+            <p className="text-xs text-[var(--text-muted)]">
               Auto uses online engines when connected and falls back to on-device offline models when unreachable.
             </p>
           </div>
@@ -614,7 +621,7 @@ export function SettingsScreen({
           <div className="space-y-1.5">
             <label
               htmlFor="api-base-url"
-              className="block text-xs font-semibold text-stone-800"
+              className="block text-xs font-semibold text-[var(--text-sec)]"
             >
               API Base URL Override (Optional)
             </label>
@@ -626,11 +633,11 @@ export function SettingsScreen({
               placeholder={
                 effectiveApiBase || "Same origin (/api/...) or https://sinhaline.vercel.app"
               }
-              className="min-h-11 w-full rounded-xl border border-stone-300 px-3 text-sm focus:border-teal-600 focus:outline-none"
+              className="min-h-11 w-full rounded-[var(--radius-sm)] border border-[var(--border-strong)] bg-[var(--bg-card-2)] px-3 text-sm text-[var(--text)] focus:border-[var(--accent-primary)] focus:outline-none"
             />
-            <p className="text-[11px] text-stone-500">
+            <p className="text-[11px] text-[var(--text-muted)]">
               Active endpoint:{" "}
-              <span className="font-mono text-stone-700">
+              <span className="font-mono text-[var(--text-sec)]">
                 {effectiveApiBase ? `${effectiveApiBase}/api/*` : "/api/* (same origin)"}
               </span>
             </p>
@@ -638,19 +645,19 @@ export function SettingsScreen({
         </section>
 
         {/* On-Device Offline Speech Model (Android filesDir/models) */}
-        <section className="rounded-2xl border border-stone-200 bg-white p-4 shadow-xs space-y-3">
+        <section className="rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--bg-card)] p-4 shadow-xs space-y-3">
           <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2 text-sm font-semibold text-stone-900">
-              <Cpu className="h-4 w-4 text-teal-700" />
+            <div className="flex items-center gap-2 text-sm font-semibold text-[var(--text)]">
+              <Cpu className="h-4 w-4 text-[var(--accent-primary)]" />
               <span>Offline Speech Model (Whisper)</span>
             </div>
             <span
               className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
                 offlineOverview?.activeModelInstalled && offlineOverview.nativeBackendReady
-                  ? "bg-emerald-50 text-emerald-800"
+                  ? "bg-[var(--bg-card-2)] text-[var(--green)]"
                   : offlineOverview?.supported
-                    ? "bg-amber-50 text-amber-800"
-                    : "bg-stone-100 text-stone-600"
+                    ? "bg-[var(--bg-card-2)] text-[var(--accent-score)]"
+                    : "bg-[var(--bg-card-2)] text-[var(--text-sec)]"
               }`}
             >
               {offlineOverview?.activeModelInstalled && offlineOverview.nativeBackendReady
@@ -664,23 +671,23 @@ export function SettingsScreen({
           </div>
 
           {!offlineOverview?.supported ? (
-            <p className="text-xs leading-relaxed text-stone-600">
+            <p className="text-xs leading-relaxed text-[var(--text-sec)]">
               On-device <span className="font-mono">whisper.cpp</span> runs in the Sinhaline Android app and loads quantized SinhaSpeech GGML/GGUF models from internal <span className="font-mono">filesDir/models/manifest.json</span>.
             </p>
           ) : (
             <div className="space-y-3">
               {offlineOverview.activeModel && (
-                <div className="rounded-xl border border-stone-200 bg-stone-50 p-3 text-xs space-y-1">
-                  <p className="font-semibold text-stone-900">
+                <div className="rounded-[var(--radius-sm)] border border-[var(--border)] bg-[var(--bg-card-2)] p-3 text-xs space-y-1">
+                  <p className="font-semibold text-[var(--text)]">
                     {offlineOverview.activeModel.name}
                   </p>
-                  <p className="font-mono text-[11px] text-stone-600">
+                  <p className="font-mono text-[11px] text-[var(--text-sec)]">
                     {offlineOverview.activeModel.filename}
                     {offlineOverview.activeModel.sizeBytes
                       ? ` · ${formatMb(offlineOverview.activeModel.sizeBytes)}`
                       : ""}
                   </p>
-                  <p className="text-[11px] text-stone-500">
+                  <p className="text-[11px] text-[var(--text-muted)]">
                     Status:{" "}
                     {offlineOverview.activeModelInstalled
                       ? offlineOverview.loadedFilename === offlineOverview.activeModel.filename
@@ -693,7 +700,7 @@ export function SettingsScreen({
 
               {sttManifestModels.length > 0 && (
                 <div className="space-y-1.5">
-                  <p className="text-[11px] font-semibold uppercase tracking-wide text-stone-500">
+                  <p className="text-[11px] font-semibold uppercase tracking-wide text-[var(--text-muted)]">
                     Manifest STT Models ({sttManifestModels.length})
                   </p>
                   <div className="space-y-1.5">
@@ -708,33 +715,33 @@ export function SettingsScreen({
                       return (
                         <div
                           key={model.id}
-                          className={`flex items-center justify-between gap-2 rounded-xl border p-2.5 text-xs ${
+                          className={`flex items-center justify-between gap-2 rounded-[var(--radius-sm)] border p-2.5 text-xs ${
                             isActive
-                              ? "border-teal-300 bg-teal-50/60"
-                              : "border-stone-200 bg-white"
+                              ? "border-[var(--accent-primary)] bg-[var(--bg-card-2)]"
+                              : "border-[var(--border)] bg-[var(--bg-card)]"
                           }`}
                         >
                           <div className="min-w-0 flex-1">
                             <div className="flex flex-wrap items-center gap-1.5">
-                              <p className="truncate font-semibold text-stone-900">
+                              <p className="truncate font-semibold text-[var(--text)]">
                                 {model.name}
                               </p>
                               {isActive && (
-                                <span className="rounded-full bg-teal-700 px-2 py-0.5 text-[10px] font-semibold text-white">
+                                <span className="rounded-full bg-[var(--cta-bg)] px-2 py-0.5 text-[10px] font-semibold text-[var(--cta-text)]">
                                   Active
                                 </span>
                               )}
                               <span
                                 className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${
                                   isInstalledFile
-                                    ? "bg-emerald-50 text-emerald-800"
-                                    : "bg-stone-100 text-stone-500"
+                                    ? "bg-[var(--bg-card-2)] text-[var(--green)]"
+                                    : "bg-[var(--bg-card-2)] text-[var(--text-muted)]"
                                 }`}
                               >
                                 {isInstalledFile ? "Installed" : "Not installed"}
                               </span>
                             </div>
-                            <p className="mt-0.5 truncate font-mono text-[11px] text-stone-500">
+                            <p className="mt-0.5 truncate font-mono text-[11px] text-[var(--text-muted)]">
                               {model.filename}
                               {sizeLabel ? ` · ${sizeLabel}` : ""}
                             </p>
@@ -744,7 +751,7 @@ export function SettingsScreen({
                               type="button"
                               disabled={Boolean(sttModelBusy)}
                               onClick={() => void handleSelectActiveSttModel(model)}
-                              className="min-h-8 shrink-0 rounded-lg border border-teal-300 bg-white px-2.5 text-[11px] font-semibold text-teal-800 hover:bg-teal-50 disabled:opacity-50"
+                              className="min-h-8 shrink-0 rounded-[var(--radius-xs)] border border-[var(--border-strong)] bg-[var(--bg-card-2)] px-2.5 text-[11px] font-semibold text-[var(--accent-primary)] hover:bg-[var(--nav-active-bg)] disabled:opacity-50"
                             >
                               Set active
                             </button>
@@ -757,19 +764,19 @@ export function SettingsScreen({
               )}
 
               {!offlineOverview.nativeBackendReady && offlineOverview.backendNote && (
-                <p className="rounded-xl border border-amber-200 bg-amber-50 p-2.5 text-xs text-amber-900">
+                <p className="rounded-[var(--radius-sm)] border border-[var(--border-strong)] bg-[var(--bg-card-2)] p-2.5 text-xs text-[var(--accent-score)]">
                   {offlineOverview.backendNote}
                 </p>
               )}
 
               {sttModelError && (
-                <p className="rounded-xl border border-rose-200 bg-rose-50 p-2.5 text-xs text-rose-800">
+                <p className="rounded-[var(--radius-sm)] border border-[var(--accent-alert)]/40 bg-[var(--bg-card)] p-2.5 text-xs text-[var(--accent-alert)]">
                   {sttModelError}
                 </p>
               )}
 
               {sttModelBusy && (
-                <div className="space-y-1 text-xs text-teal-800">
+                <div className="space-y-1 text-xs text-[var(--accent-primary)]">
                   <div className="flex items-center justify-between gap-2">
                     <p className="font-medium">
                       {sttModelBusy}
@@ -779,16 +786,16 @@ export function SettingsScreen({
                       <button
                         type="button"
                         onClick={() => void handleCancelDownloadModel()}
-                        className="shrink-0 rounded-lg border border-stone-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-stone-800 hover:bg-stone-100"
+                        className="shrink-0 rounded-[var(--radius-xs)] border border-[var(--border-strong)] bg-[var(--bg-card-2)] px-2.5 py-1 text-[11px] font-semibold text-[var(--text)] hover:bg-[var(--nav-active-bg)]"
                       >
                         Cancel
                       </button>
                     )}
                   </div>
                   {sttDownloadPercent !== null && (
-                    <div className="h-1.5 w-full overflow-hidden rounded-full bg-stone-200">
+                    <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--bg-card-2)]">
                       <div
-                        className="h-full rounded-full bg-teal-700 transition-[width]"
+                        className="h-full rounded-full bg-[var(--accent-primary)] transition-[width]"
                         style={{ width: `${Math.min(100, Math.max(0, sttDownloadPercent))}%` }}
                       />
                     </div>
@@ -801,7 +808,7 @@ export function SettingsScreen({
                   type="button"
                   disabled={Boolean(sttModelBusy)}
                   onClick={() => void handleImportModel()}
-                  className="inline-flex min-h-10 flex-1 items-center justify-center gap-1.5 rounded-xl border border-stone-300 bg-white px-3 text-xs font-semibold text-stone-800 hover:bg-stone-50 disabled:opacity-50"
+                  className="inline-flex min-h-10 flex-1 items-center justify-center gap-1.5 rounded-[var(--radius-pill)] border border-[var(--border-strong)] bg-[var(--bg-card-2)] px-3 text-xs font-semibold text-[var(--text)] hover:bg-[var(--nav-active-bg)] disabled:opacity-50"
                 >
                   <FolderOpen className="h-4 w-4" />
                   <span>Import .bin / .gguf</span>
@@ -812,7 +819,7 @@ export function SettingsScreen({
                     type="button"
                     disabled={Boolean(sttModelBusy)}
                     onClick={() => void handleLoadOrUnloadModel()}
-                    className="inline-flex min-h-10 items-center justify-center rounded-xl bg-teal-700 px-3 text-xs font-semibold text-white hover:bg-teal-800 disabled:opacity-50"
+                    className="inline-flex min-h-10 items-center justify-center rounded-[var(--radius-pill)] bg-[var(--cta-bg)] px-3 text-xs font-semibold text-[var(--cta-text)] hover:bg-[var(--cta-hover)] disabled:opacity-50"
                   >
                     {offlineOverview.loadedFilename ? "Unload RAM" : "Preload"}
                   </button>
@@ -823,7 +830,7 @@ export function SettingsScreen({
                     type="button"
                     disabled={Boolean(sttModelBusy)}
                     onClick={() => void handleDeleteModel(offlineOverview.activeModel!)}
-                    className="inline-flex min-h-10 items-center justify-center rounded-xl border border-rose-200 bg-rose-50 px-3 text-xs font-semibold text-rose-700 hover:bg-rose-100 disabled:opacity-50"
+                    className="inline-flex min-h-10 items-center justify-center rounded-[var(--radius-pill)] border border-[var(--accent-alert)]/40 bg-[var(--bg-card)] px-3 text-xs font-semibold text-[var(--accent-alert)] hover:bg-[var(--bg-card-2)] disabled:opacity-50"
                   >
                     Remove
                   </button>
@@ -836,13 +843,13 @@ export function SettingsScreen({
                   value={modelUrl}
                   onChange={(e) => setModelUrl(e.target.value)}
                   placeholder="https://.../ggml-sinhaspeech-small-q5_1.bin"
-                  className="min-h-10 flex-1 rounded-xl border border-stone-300 px-3 text-xs focus:border-teal-600 focus:outline-none"
+                  className="min-h-10 flex-1 rounded-[var(--radius-sm)] border border-[var(--border-strong)] bg-[var(--bg-card-2)] px-3 text-xs text-[var(--text)] focus:border-[var(--accent-primary)] focus:outline-none"
                 />
                 <button
                   type="button"
                   disabled={!modelUrl.trim() || Boolean(sttModelBusy)}
                   onClick={() => void handleDownloadModel()}
-                  className="min-h-10 rounded-xl bg-stone-900 px-3 text-xs font-semibold text-white disabled:opacity-50"
+                  className="min-h-10 rounded-[var(--radius-pill)] bg-[var(--cta-bg)] px-3 text-xs font-semibold text-[var(--cta-text)] hover:bg-[var(--cta-hover)] disabled:opacity-50"
                 >
                   Download
                 </button>
@@ -852,13 +859,13 @@ export function SettingsScreen({
         </section>
 
         {/* On-Device Offline Translation (Phrasebook + Pluggable NLLB / GGUF) */}
-        <section className="rounded-2xl border border-stone-200 bg-white p-4 shadow-xs space-y-3">
+        <section className="rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--bg-card)] p-4 shadow-xs space-y-3">
           <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2 text-sm font-semibold text-stone-900">
-              <Cpu className="h-4 w-4 text-teal-700" />
+            <div className="flex items-center gap-2 text-sm font-semibold text-[var(--text)]">
+              <Cpu className="h-4 w-4 text-[var(--accent-primary)]" />
               <span>Offline Translation</span>
             </div>
-            <span className="rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-800">
+            <span className="rounded-full bg-[var(--bg-card-2)] px-2.5 py-0.5 text-[11px] font-semibold text-[var(--green)]">
               {translateOverview?.activeModelInstalled &&
               translateOverview.nativeBackendReady
                 ? "Model Ready"
@@ -866,42 +873,45 @@ export function SettingsScreen({
             </span>
           </div>
 
-          <div className="rounded-xl border border-stone-200 bg-stone-50 p-3 text-xs space-y-1">
-            <p className="font-semibold text-stone-900">
+          <div className="rounded-[var(--radius-sm)] border border-[var(--border)] bg-[var(--bg-card-2)] p-3 text-xs space-y-1">
+            <p className="font-semibold text-[var(--text)]">
               Layer 1: Sinhala → Singlish + Sri Lanka Phrasebook
             </p>
-            <p className="text-[11px] text-stone-600">
+            <p className="text-[11px] text-[var(--text-sec)]">
               Always ready offline for instant transliteration, preset phrases, prices, tuk-tuk &amp; directions.
             </p>
           </div>
 
           {!translateOverview?.supported ? (
-            <p className="text-xs leading-relaxed text-stone-600">
-              Layer 2 pluggable local models (<span className="font-mono">NLLB-200-distilled-600M</span> or fine-tuned <span className="font-mono">GGUF</span>) load from <span className="font-mono">filesDir/models/manifest.json</span> inside the Android APK.
+            <p className="text-xs leading-relaxed text-[var(--text-sec)]">
+              Layer 2 pluggable local models (<span className="font-mono">NLLB-200-distilled-600M</span>, fine-tuned <span className="font-mono">GGUF</span>, or <span className="font-mono">LiteRT-LM</span>) load from <span className="font-mono">filesDir/models/manifest.json</span> inside the Android APK.
             </p>
           ) : (
             <div className="space-y-2.5">
-              <div className="rounded-xl border border-stone-200 bg-stone-50 p-3 text-xs space-y-1">
-                <p className="font-semibold text-stone-900">
+              <div className="rounded-[var(--radius-sm)] border border-[var(--border)] bg-[var(--bg-card-2)] p-3 text-xs space-y-1">
+                <p className="font-semibold text-[var(--text)]">
                   Layer 2: {translateOverview.activeModel?.name ?? DEFAULT_NLLB_TRANSLATE_MODEL.name}
                 </p>
-                <p className="font-mono text-[11px] text-stone-600">
+                <p className="font-mono text-[11px] text-[var(--text-sec)]">
                   {translateOverview.activeModel?.filename ?? DEFAULT_NLLB_TRANSLATE_MODEL.filename}
+                  {translateOverview.activeModel?.runtime
+                    ? ` · ${(TRANSLATE_RUNTIME_LABELS as Record<string, string>)[translateOverview.activeModel.runtime] ?? translateOverview.activeModel.runtime}`
+                    : ""}
                 </p>
-                  <p className="text-[11px] text-stone-500">
+                  <p className="text-[11px] text-[var(--text-muted)]">
                   Status:{" "}
                   {translateOverview.activeModelInstalled
                     ? translateOverview.loadedFilename ===
                       translateOverview.activeModel?.filename
                       ? "Loaded in memory"
                       : "Installed in filesDir/models"
-                    : "Not installed — import or download a quantized NLLB or GGUF model"}
+                    : "Not installed — import or download a quantized NLLB, GGUF, or LiteRT-LM model"}
                 </p>
               </div>
 
               {translateManifestModels.length > 0 && (
                 <div className="space-y-1.5">
-                  <p className="text-[11px] font-semibold uppercase tracking-wide text-stone-500">
+                  <p className="text-[11px] font-semibold uppercase tracking-wide text-[var(--text-muted)]">
                     Manifest Translation Models ({translateManifestModels.length})
                   </p>
                   <div className="space-y-1.5">
@@ -916,34 +926,34 @@ export function SettingsScreen({
                       return (
                         <div
                           key={model.id}
-                          className={`flex items-center justify-between gap-2 rounded-xl border p-2.5 text-xs ${
+                          className={`flex items-center justify-between gap-2 rounded-[var(--radius-sm)] border p-2.5 text-xs ${
                             isActive
-                              ? "border-teal-300 bg-teal-50/60"
-                              : "border-stone-200 bg-white"
+                              ? "border-[var(--accent-primary)] bg-[var(--bg-card-2)]"
+                              : "border-[var(--border)] bg-[var(--bg-card)]"
                           }`}
                         >
                           <div className="min-w-0 flex-1">
                             <div className="flex flex-wrap items-center gap-1.5">
-                              <p className="truncate font-semibold text-stone-900">
+                              <p className="truncate font-semibold text-[var(--text)]">
                                 {model.name}
                               </p>
                               {isActive && (
-                                <span className="rounded-full bg-teal-700 px-2 py-0.5 text-[10px] font-semibold text-white">
+                                <span className="rounded-full bg-[var(--cta-bg)] px-2 py-0.5 text-[10px] font-semibold text-[var(--cta-text)]">
                                   Active
                                 </span>
                               )}
                               <span
                                 className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${
                                   isInstalledFile
-                                    ? "bg-emerald-50 text-emerald-800"
-                                    : "bg-stone-100 text-stone-500"
+                                    ? "bg-[var(--bg-card-2)] text-[var(--green)]"
+                                    : "bg-[var(--bg-card-2)] text-[var(--text-muted)]"
                                 }`}
                               >
                                 {isInstalledFile ? "Installed" : "Not installed"}
                               </span>
                             </div>
-                            <p className="mt-0.5 truncate font-mono text-[11px] text-stone-500">
-                              {model.filename} · {model.runtime}
+                            <p className="mt-0.5 truncate font-mono text-[11px] text-[var(--text-muted)]">
+                              {model.filename} · {(TRANSLATE_RUNTIME_LABELS as Record<string, string>)[model.runtime] ?? model.runtime}
                               {sizeLabel ? ` · ${sizeLabel}` : ""}
                             </p>
                           </div>
@@ -952,7 +962,7 @@ export function SettingsScreen({
                               type="button"
                               disabled={Boolean(translateModelBusy)}
                               onClick={() => void handleSelectActiveTranslateModel(model)}
-                              className="min-h-8 shrink-0 rounded-lg border border-teal-300 bg-white px-2.5 text-[11px] font-semibold text-teal-800 hover:bg-teal-50 disabled:opacity-50"
+                              className="min-h-8 shrink-0 rounded-[var(--radius-xs)] border border-[var(--border-strong)] bg-[var(--bg-card-2)] px-2.5 text-[11px] font-semibold text-[var(--accent-primary)] hover:bg-[var(--nav-active-bg)] disabled:opacity-50"
                             >
                               Set active
                             </button>
@@ -965,19 +975,19 @@ export function SettingsScreen({
               )}
 
               {!translateOverview.nativeBackendReady && translateOverview.backendNote && (
-                <p className="rounded-xl border border-amber-200 bg-amber-50 p-2.5 text-xs text-amber-900">
+                <p className="rounded-[var(--radius-sm)] border border-[var(--border-strong)] bg-[var(--bg-card-2)] p-2.5 text-xs text-[var(--accent-score)]">
                   {translateOverview.backendNote}
                 </p>
               )}
 
               {translateModelError && (
-                <p className="rounded-xl border border-rose-200 bg-rose-50 p-2.5 text-xs text-rose-800">
+                <p className="rounded-[var(--radius-sm)] border border-[var(--accent-alert)]/40 bg-[var(--bg-card)] p-2.5 text-xs text-[var(--accent-alert)]">
                   {translateModelError}
                 </p>
               )}
 
               {translateModelBusy && (
-                <div className="space-y-1 text-xs text-teal-800">
+                <div className="space-y-1 text-xs text-[var(--accent-primary)]">
                   <div className="flex items-center justify-between gap-2">
                     <p className="font-medium">
                       {translateModelBusy}
@@ -989,16 +999,16 @@ export function SettingsScreen({
                       <button
                         type="button"
                         onClick={() => void handleCancelDownloadTranslateModel()}
-                        className="shrink-0 rounded-lg border border-stone-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-stone-800 hover:bg-stone-100"
+                        className="shrink-0 rounded-[var(--radius-xs)] border border-[var(--border-strong)] bg-[var(--bg-card-2)] px-2.5 py-1 text-[11px] font-semibold text-[var(--text)] hover:bg-[var(--nav-active-bg)]"
                       >
                         Cancel
                       </button>
                     )}
                   </div>
                   {translateDownloadPercent !== null && (
-                    <div className="h-1.5 w-full overflow-hidden rounded-full bg-stone-200">
+                    <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--bg-card-2)]">
                       <div
-                        className="h-full rounded-full bg-teal-700 transition-[width]"
+                        className="h-full rounded-full bg-[var(--accent-primary)] transition-[width]"
                         style={{
                           width: `${Math.min(100, Math.max(0, translateDownloadPercent))}%`
                         }}
@@ -1013,10 +1023,10 @@ export function SettingsScreen({
                   type="button"
                   disabled={Boolean(translateModelBusy)}
                   onClick={() => void handleImportTranslateModel()}
-                  className="inline-flex min-h-10 flex-1 items-center justify-center gap-1.5 rounded-xl border border-stone-300 bg-white px-3 text-xs font-semibold text-stone-800 hover:bg-stone-50 disabled:opacity-50"
+                  className="inline-flex min-h-10 flex-1 items-center justify-center gap-1.5 rounded-[var(--radius-pill)] border border-[var(--border-strong)] bg-[var(--bg-card-2)] px-3 text-xs font-semibold text-[var(--text)] hover:bg-[var(--nav-active-bg)] disabled:opacity-50"
                 >
                   <FolderOpen className="h-4 w-4" />
-                  <span>Import NLLB / GGUF</span>
+                  <span>Import NLLB / GGUF / .litertlm</span>
                 </button>
 
                 {translateOverview.activeModelInstalled &&
@@ -1025,7 +1035,7 @@ export function SettingsScreen({
                       type="button"
                       disabled={Boolean(translateModelBusy)}
                       onClick={() => void handleLoadOrUnloadTranslateModel()}
-                      className="inline-flex min-h-10 items-center justify-center rounded-xl bg-teal-700 px-3 text-xs font-semibold text-white hover:bg-teal-800 disabled:opacity-50"
+                      className="inline-flex min-h-10 items-center justify-center rounded-[var(--radius-pill)] bg-[var(--cta-bg)] px-3 text-xs font-semibold text-[var(--cta-text)] hover:bg-[var(--cta-hover)] disabled:opacity-50"
                     >
                       {translateOverview.loadedFilename ? "Unload RAM" : "Preload"}
                     </button>
@@ -1038,7 +1048,7 @@ export function SettingsScreen({
                     onClick={() =>
                       void handleDeleteTranslateModel(translateOverview.activeModel!)
                     }
-                    className="inline-flex min-h-10 items-center justify-center rounded-xl border border-rose-200 bg-rose-50 px-3 text-xs font-semibold text-rose-700 hover:bg-rose-100 disabled:opacity-50"
+                    className="inline-flex min-h-10 items-center justify-center rounded-[var(--radius-pill)] border border-[var(--accent-alert)]/40 bg-[var(--bg-card)] px-3 text-xs font-semibold text-[var(--accent-alert)] hover:bg-[var(--bg-card-2)] disabled:opacity-50"
                   >
                     Remove
                   </button>
@@ -1051,13 +1061,13 @@ export function SettingsScreen({
                   value={translateModelUrl}
                   onChange={(e) => setTranslateModelUrl(e.target.value)}
                   placeholder="https://.../nllb-200-distilled-600m-int8.ct2"
-                  className="min-h-10 flex-1 rounded-xl border border-stone-300 px-3 text-xs focus:border-teal-600 focus:outline-none"
+                  className="min-h-10 flex-1 rounded-[var(--radius-sm)] border border-[var(--border-strong)] bg-[var(--bg-card-2)] px-3 text-xs text-[var(--text)] focus:border-[var(--accent-primary)] focus:outline-none"
                 />
                 <button
                   type="button"
                   disabled={!translateModelUrl.trim() || Boolean(translateModelBusy)}
                   onClick={() => void handleDownloadTranslateModel()}
-                  className="min-h-10 rounded-xl bg-stone-900 px-3 text-xs font-semibold text-white disabled:opacity-50"
+                  className="min-h-10 rounded-[var(--radius-pill)] bg-[var(--cta-bg)] px-3 text-xs font-semibold text-[var(--cta-text)] hover:bg-[var(--cta-hover)] disabled:opacity-50"
                 >
                   Download
                 </button>
@@ -1067,13 +1077,33 @@ export function SettingsScreen({
         </section>
 
         {/* Display Preferences */}
-        <section className="rounded-2xl border border-stone-200 bg-white p-4 shadow-xs space-y-4">
+        <section className="rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--bg-card)] p-4 shadow-xs space-y-4">
+          <div className="space-y-1.5">
+            <p className="text-sm font-semibold text-[var(--text)]">Theme</p>
+            <div className="grid grid-cols-3 gap-2">
+              {THEME_MODES.map((tm) => (
+                <button
+                  key={tm.id}
+                  type="button"
+                  onClick={() => update({ themeMode: tm.id })}
+                  className={`min-h-11 rounded-[var(--radius-pill)] text-xs font-semibold ${
+                    settings.themeMode === tm.id
+                      ? "bg-[var(--cta-bg)] text-[var(--cta-text)]"
+                      : "border border-[var(--border)] bg-[var(--bg-card-2)] text-[var(--text-sec)]"
+                  }`}
+                >
+                  {tm.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
           <div className="flex items-center justify-between gap-3">
             <div>
-              <p className="text-sm font-semibold text-stone-900">
+              <p className="text-sm font-semibold text-[var(--text)]">
                 Show Singlish Guide
               </p>
-              <p className="text-xs text-stone-500">
+              <p className="text-xs text-[var(--text-sec)]">
                 Show Latin phonetic guide under Sinhala replies so you can read them aloud
               </p>
             </div>
@@ -1083,7 +1113,7 @@ export function SettingsScreen({
               aria-checked={settings.showSinglish}
               onClick={() => update({ showSinglish: !settings.showSinglish })}
               className={`relative h-8 w-14 shrink-0 rounded-full transition ${
-                settings.showSinglish ? "bg-teal-700" : "bg-stone-300"
+                settings.showSinglish ? "bg-[var(--accent-primary)]" : "bg-[var(--bg-card-2)] border border-[var(--border-strong)]"
               }`}
             >
               <span
@@ -1095,17 +1125,17 @@ export function SettingsScreen({
           </div>
 
           <div className="space-y-1.5">
-            <p className="text-sm font-semibold text-stone-900">Text Size</p>
+            <p className="text-sm font-semibold text-[var(--text)]">Text Size</p>
             <div className="grid grid-cols-3 gap-2">
               {TEXT_SIZES.map((sz) => (
                 <button
                   key={sz}
                   type="button"
                   onClick={() => update({ textSize: sz })}
-                  className={`min-h-11 rounded-xl text-sm font-semibold ${
+                  className={`min-h-11 rounded-[var(--radius-pill)] text-sm font-semibold ${
                     settings.textSize === sz
-                      ? "bg-teal-700 text-white"
-                      : "border border-stone-200 bg-stone-50 text-stone-700"
+                      ? "bg-[var(--cta-bg)] text-[var(--cta-text)]"
+                      : "border border-[var(--border)] bg-[var(--bg-card-2)] text-[var(--text-sec)]"
                   }`}
                 >
                   {sz}
@@ -1115,7 +1145,7 @@ export function SettingsScreen({
           </div>
 
           <div className="space-y-1.5">
-            <p className="text-sm font-semibold text-stone-900">
+            <p className="text-sm font-semibold text-[var(--text)]">
               Default Reply Tone
             </p>
             <div className="grid grid-cols-3 gap-2">
@@ -1124,10 +1154,10 @@ export function SettingsScreen({
                   key={reg}
                   type="button"
                   onClick={() => update({ defaultRegister: reg })}
-                  className={`min-h-11 rounded-xl text-xs font-semibold capitalize ${
+                  className={`min-h-11 rounded-[var(--radius-pill)] text-xs font-semibold capitalize ${
                     settings.defaultRegister === reg
-                      ? "bg-teal-700 text-white"
-                      : "border border-stone-200 bg-stone-50 text-stone-700"
+                      ? "bg-[var(--cta-bg)] text-[var(--cta-text)]"
+                      : "border border-[var(--border)] bg-[var(--bg-card-2)] text-[var(--text-sec)]"
                   }`}
                 >
                   {reg}
@@ -1138,12 +1168,12 @@ export function SettingsScreen({
         </section>
 
         {/* Access Code */}
-        <section className="rounded-2xl border border-stone-200 bg-white p-4 shadow-xs space-y-2">
+        <section className="rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--bg-card)] p-4 shadow-xs space-y-2">
           <div className="flex items-center gap-2">
-            <Lock className="h-4 w-4 text-stone-600" />
+            <Lock className="h-4 w-4 text-[var(--text-sec)]" />
             <label
               htmlFor="app-access-code"
-              className="text-sm font-semibold text-stone-900"
+              className="text-sm font-semibold text-[var(--text)]"
             >
               App Access Code {health?.accessCodeRequired ? "(Required)" : "(Optional)"}
             </label>
@@ -1154,16 +1184,16 @@ export function SettingsScreen({
             value={settings.accessCode}
             onChange={(e) => update({ accessCode: e.target.value })}
             placeholder="Enter code if server sets APP_ACCESS_CODE"
-            className="min-h-11 w-full rounded-xl border border-stone-300 px-3 text-sm focus:border-teal-600 focus:outline-none"
+            className="min-h-11 w-full rounded-[var(--radius-sm)] border border-[var(--border-strong)] bg-[var(--bg-card-2)] px-3 text-sm text-[var(--text)] focus:border-[var(--accent-primary)] focus:outline-none"
           />
         </section>
 
         {/* Privacy & Clear Data */}
-        <section className="rounded-2xl border border-stone-200 bg-white p-4 shadow-xs space-y-3">
-          <p className="text-sm font-semibold text-stone-900">
+        <section className="rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--bg-card)] p-4 shadow-xs space-y-3">
+          <p className="text-sm font-semibold text-[var(--text)]">
             On-Device Privacy
           </p>
-          <p className="text-xs leading-relaxed text-stone-600">
+          <p className="text-xs leading-relaxed text-[var(--text-sec)]">
             Conversations are saved only in this browser&apos;s localStorage. Audio clips are never stored on the server or on your phone.
           </p>
 
@@ -1175,14 +1205,14 @@ export function SettingsScreen({
                   setConfirmClear(false);
                   onClearAllData();
                 }}
-                className="min-h-12 flex-1 rounded-xl bg-rose-600 text-sm font-semibold text-white"
+                className="min-h-12 flex-1 rounded-[var(--radius-pill)] bg-[var(--accent-alert)] text-sm font-semibold text-white"
               >
                 Confirm Clear All Data
               </button>
               <button
                 type="button"
                 onClick={() => setConfirmClear(false)}
-                className="min-h-12 rounded-xl border border-stone-300 px-4 text-sm font-medium text-stone-700"
+                className="min-h-12 rounded-[var(--radius-pill)] border border-[var(--border-strong)] bg-[var(--bg-card-2)] px-4 text-sm font-medium text-[var(--text-sec)]"
               >
                 Cancel
               </button>
@@ -1191,7 +1221,7 @@ export function SettingsScreen({
             <button
               type="button"
               onClick={() => setConfirmClear(true)}
-              className="flex min-h-12 w-full items-center justify-center gap-2 rounded-xl border border-rose-200 bg-rose-50 text-sm font-semibold text-rose-700 hover:bg-rose-100"
+              className="flex min-h-12 w-full items-center justify-center gap-2 rounded-[var(--radius-pill)] border border-[var(--accent-alert)]/40 bg-[var(--bg-card)] text-sm font-semibold text-[var(--accent-alert)] hover:bg-[var(--bg-card-2)]"
             >
               <Trash2 className="h-4 w-4" />
               <span>Clear All Data</span>

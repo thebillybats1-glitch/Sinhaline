@@ -108,6 +108,8 @@ export type InputMode = "ptt" | "live";
 
 export type ConnectivityMode = "auto" | "online" | "offline";
 
+export type ThemeMode = "system" | "light" | "dark";
+
 export interface AppSettings {
   sttEngine: string;
   showSinglish: boolean;
@@ -117,4 +119,5 @@ export interface AppSettings {
   vadSensitivity: VadSensitivity;
   apiBaseUrl: string;
   connectivityMode: ConnectivityMode;
+  themeMode: ThemeMode;
 }
