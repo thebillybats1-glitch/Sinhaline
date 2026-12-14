@@ -419,4 +419,10 @@ export class OfflineTranslateModelManager {
   async unloadModel(): Promise<void> {
     await this.plugin.unloadModel();
   }
+
+  async cancelDownload(): Promise<void> {
+    if (typeof this.plugin.cancelDownload === "function") {
+      await this.plugin.cancelDownload();
+    }
+  }
 }

@@ -102,6 +102,7 @@ export interface SinhalineOfflineSttPlugin {
   getStatus(): Promise<OfflineSttStatusResult>;
   saveManifest(options: SaveManifestOptions): Promise<{ ok: boolean }>;
   downloadModel(options: DownloadModelOptions): Promise<DownloadModelResult>;
+  cancelDownload?(): Promise<{ cancelled?: boolean }>;
   importModel(options?: ImportModelOptions): Promise<ImportModelResult>;
   deleteModel(options: DeleteModelOptions): Promise<{ deleted: boolean }>;
   loadModel(options?: LoadModelOptions): Promise<LoadModelResult>;
@@ -134,6 +135,9 @@ const webFallbackPlugin: SinhalineOfflineSttPlugin = {
   },
   async downloadModel() {
     throw new Error(WEB_UNSUPPORTED_ERROR);
+  },
+  async cancelDownload() {
+    return { cancelled: false };
   },
   async importModel() {
     throw new Error(WEB_UNSUPPORTED_ERROR);

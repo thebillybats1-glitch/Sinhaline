@@ -48,6 +48,7 @@ export interface SinhalineOfflineTranslatePlugin {
   getStatus(): Promise<OfflineTranslateStatusResult>;
   saveManifest(options: SaveManifestOptions): Promise<{ ok: boolean }>;
   downloadModel(options: DownloadModelOptions): Promise<DownloadModelResult>;
+  cancelDownload?(): Promise<{ cancelled?: boolean }>;
   importModel(options?: ImportModelOptions): Promise<ImportModelResult>;
   deleteModel(options: DeleteModelOptions): Promise<{ deleted: boolean }>;
   loadModel(options?: LoadModelOptions & { runtime?: OfflineTranslateRuntime }): Promise<LoadModelResult>;
@@ -82,6 +83,9 @@ const webFallbackPlugin: SinhalineOfflineTranslatePlugin = {
   },
   async downloadModel() {
     throw new Error(WEB_UNSUPPORTED_ERROR);
+  },
+  async cancelDownload() {
+    return { cancelled: false };
   },
   async importModel() {
     throw new Error(WEB_UNSUPPORTED_ERROR);

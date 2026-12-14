@@ -7,6 +7,16 @@ import {
   type OfflinePhraseEntry
 } from "../lib/llm/offline/offline-phrasebook.js";
 import {
+  OfflineTranslateModelManager,
+  type SinhalineOfflineTranslatePlugin
+} from "../lib/llm/index.js";
+import {
+  OfflineSttModelManager
+} from "../lib/stt/native-whisper.js";
+import type {
+  SinhalineOfflineSttPlugin
+} from "../lib/stt/offline-plugin.js";
+import {
   PHRASEBOOK_CATEGORIES,
   filterPhrasebookEntries,
   phraseEntryToSuggestedReply
@@ -18,6 +28,7 @@ import {
   refreshNativeSinhalaTtsStatus,
   speakSinhala,
   stopSpeaking,
+  subscribeVoicesChanged,
   type SinhalineTtsPluginLike,
   type SpeechSynthesisLike
 } from "../src/lib/tts.js";
@@ -632,5 +643,206 @@ describe("Phase 5 Android native reliability & Capacitor TTS fallback", () => {
     expect(ttsPluginSrc).toContain("fun stop(call: PluginCall)");
     expect(ttsPluginSrc).toContain('"si"');
     expect(ttsPluginSrc).toContain('"LK"');
+  });
+
+  it("covers HTTP Range resume, 200 fallback, and SHA-256 mismatch cleanup logic in Kotlin plugins", async () => {
+    const sttSrc = await readFile(
+      path.resolve("android/app/src/main/java/lk/sinhaline/app/stt/SinhalineOfflineSttPlugin.kt"),
+      "utf8"
+    );
+    const translateSrc = await readFile(
+      path.resolve("android/app/src/main/java/lk/sinhaline/app/translate/SinhalineOfflineTranslatePlugin.kt"),
+      "utf8"
+    );
+
+    for (const src of [sttSrc, translateSrc]) {
+      // Existing .part byte length is checked and sent via Range header
+      expect(src).toContain('val existingBytes = if (partFile.exists() && partFile.isFile) partFile.length() else 0L');
+      expect(src).toContain('setRequestProperty("Range", "bytes=$existingBytes-")');
+      // 206 Partial Content appends; 200 OK resets offset to 0 without appending
+      expect(src).toContain("val appendMode = (code == HttpURLConnection.HTTP_PARTIAL) && existingBytes > 0L");
+      expect(src).toContain("val baseOffset = if (appendMode) existingBytes else 0L");
+      expect(src).toContain("val totalBytes = if (contentLen > 0L) baseOffset + contentLen else -1L");
+      // Full .part file is hashed and deleted only when expectedSha256 mismatches
+      expect(src).toMatch(/val (actualSha|sha256) = computeSha256\(partFile\)/);
+      expect(src).toMatch(/!expectedSha256\.isNullOrEmpty\(\) && (actualSha|sha256) != expectedSha256/);
+      expect(src).toContain("partFile.delete()");
+    }
+  });
+
+  it("handles native TTS status refresh, listener notifications, and error fallback cleanly", async () => {
+    await refreshNativeSinhalaTtsStatus(null);
+    expect(await refreshNativeSinhalaTtsStatus(null)).toBeNull();
+
+    const listenersNotified: number[] = [];
+    let count = 0;
+    const unsubscribe = subscribeVoicesChanged(() => {
+      count += 1;
+      listenersNotified.push(count);
+    }, null);
+
+    let resolveStatus!: (val: {
+      supported: boolean;
+      hasSinhalaVoice: boolean;
+      voiceName?: string;
+      lang?: string;
+    }) => void;
+    const nativeTts: SinhalineTtsPluginLike = {
+      getStatus: vi.fn(
+        () =>
+          new Promise<{
+            supported: boolean;
+            hasSinhalaVoice: boolean;
+            voiceName?: string;
+            lang?: string;
+          }>((resolve) => {
+            resolveStatus = resolve;
+          })
+      ),
+      speak: vi.fn(async () => ({ completed: true })),
+      stop: vi.fn(async () => ({ stopped: true }))
+    };
+
+    vi.stubGlobal("window", {
+      Capacitor: {
+        isNativePlatform: () => true,
+        Plugins: {
+          SinhalineTts: nativeTts
+        }
+      }
+    });
+
+    // Concurrent refreshes deduplicate against the in-flight getStatus() promise
+    const p1 = refreshNativeSinhalaTtsStatus(nativeTts);
+    const p2 = refreshNativeSinhalaTtsStatus(nativeTts);
+    expect(nativeTts.getStatus).toHaveBeenCalledTimes(1);
+
+    resolveStatus({
+      supported: true,
+      hasSinhalaVoice: false,
+      voiceName: "",
+      lang: ""
+    });
+
+    const [s1, s2] = await Promise.all([p1, p2]);
+    expect(s1).toEqual({
+      supported: true,
+      hasSinhalaVoice: false,
+      voice: null,
+      voiceName: undefined
+    });
+    expect(s2).toEqual(s1);
+    expect(listenersNotified).toEqual([1]);
+
+    // When getStatus() rejects, refreshNativeSinhalaTtsStatus returns the last cached status
+    const failingTts: SinhalineTtsPluginLike = {
+      getStatus: vi.fn(async () => {
+        throw new Error("TTS service unavailable");
+      }),
+      speak: vi.fn(async () => ({ completed: false })),
+      stop: vi.fn(async () => ({ stopped: true }))
+    };
+    const fallbackStatus = await refreshNativeSinhalaTtsStatus(failingTts);
+    expect(fallbackStatus).toEqual(s1);
+
+    unsubscribe();
+  });
+
+  it("scopes stop state per native speak invocation across overlapping calls", async () => {
+    vi.useFakeTimers();
+    try {
+      let resolveFirst!: (val: { completed?: boolean }) => void;
+      let resolveSecond!: (val: { completed?: boolean }) => void;
+      let callIndex = 0;
+
+      const nativeTts: SinhalineTtsPluginLike = {
+        getStatus: vi.fn(async () => ({
+          supported: true,
+          hasSinhalaVoice: true,
+          voiceName: "si-LK",
+          lang: "si-LK"
+        })),
+        speak: vi.fn(() => {
+          callIndex += 1;
+          if (callIndex === 1) {
+            return new Promise<{ completed?: boolean }>((resolve) => {
+              resolveFirst = resolve;
+            });
+          }
+          return new Promise<{ completed?: boolean }>((resolve) => {
+            resolveSecond = resolve;
+          });
+        }),
+        stop: vi.fn(async () => ({ stopped: true }))
+      };
+
+      let firstEnded = false;
+      let secondEnded = false;
+
+      const r1 = speakSinhala("පළමු", {
+        synth: null,
+        nativePlugin: nativeTts,
+        onEnd: () => {
+          firstEnded = true;
+        }
+      });
+      expect(r1.ok).toBe(true);
+
+      // Stop first invocation, then immediately start a second invocation
+      stopSpeaking(null, nativeTts);
+      const r2 = speakSinhala("දෙවන", {
+        synth: null,
+        nativePlugin: nativeTts,
+        onEnd: () => {
+          secondEnded = true;
+        }
+      });
+      expect(r2.ok).toBe(true);
+      expect(isTtsSpeaking()).toBe(true);
+
+      // Late resolution of first call must not clear active speaking state of second call
+      resolveFirst({ completed: true });
+      await Promise.resolve();
+      expect(firstEnded).toBe(true);
+      expect(isTtsSpeaking()).toBe(true);
+
+      // Resolution of second call completes playback and starts echo tail
+      resolveSecond({ completed: true });
+      await vi.waitFor(() => {
+        expect(secondEnded).toBe(true);
+      });
+      vi.advanceTimersByTime(300);
+      expect(isTtsSpeaking()).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("delegates cancelDownload() on OfflineSttModelManager and handles optional plugin method", async () => {
+    const cancelFn = vi.fn(async () => ({ cancelled: true }));
+    const pluginWithCancel = {
+      cancelDownload: cancelFn
+    } as unknown as SinhalineOfflineSttPlugin;
+    const sttManager = new OfflineSttModelManager(pluginWithCancel);
+    await sttManager.cancelDownload();
+    expect(cancelFn).toHaveBeenCalledTimes(1);
+
+    const pluginWithoutCancel = {} as unknown as SinhalineOfflineSttPlugin;
+    const sttManagerFallback = new OfflineSttModelManager(pluginWithoutCancel);
+    await expect(sttManagerFallback.cancelDownload()).resolves.toBeUndefined();
+  });
+
+  it("delegates cancelDownload() on OfflineTranslateModelManager and handles optional plugin method", async () => {
+    const cancelFn = vi.fn(async () => ({ cancelled: true }));
+    const pluginWithCancel = {
+      cancelDownload: cancelFn
+    } as unknown as SinhalineOfflineTranslatePlugin;
+    const translateManager = new OfflineTranslateModelManager(pluginWithCancel);
+    await translateManager.cancelDownload();
+    expect(cancelFn).toHaveBeenCalledTimes(1);
+
+    const pluginWithoutCancel = {} as unknown as SinhalineOfflineTranslatePlugin;
+    const translateManagerFallback = new OfflineTranslateModelManager(pluginWithoutCancel);
+    await expect(translateManagerFallback.cancelDownload()).resolves.toBeUndefined();
   });
 });

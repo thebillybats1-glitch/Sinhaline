@@ -77,9 +77,11 @@ export function SettingsScreen({
   const [sttModelBusy, setSttModelBusy] = useState<string | null>(null);
   const [sttModelError, setSttModelError] = useState<string | null>(null);
   const [sttDownloadPercent, setSttDownloadPercent] = useState<number | null>(null);
+  const [sttDownloading, setSttDownloading] = useState(false);
   const [translateModelBusy, setTranslateModelBusy] = useState<string | null>(null);
   const [translateModelError, setTranslateModelError] = useState<string | null>(null);
   const [translateDownloadPercent, setTranslateDownloadPercent] = useState<number | null>(null);
+  const [translateDownloading, setTranslateDownloading] = useState(false);
   const mountedRef = useRef(true);
 
   const refreshOfflineOverview = async () => {
@@ -146,6 +148,7 @@ export function SettingsScreen({
     if (!trimmedUrl) return;
     setSttModelError(null);
     setSttDownloadPercent(0);
+    setSttDownloading(true);
     setSttModelBusy("Downloading model...");
     try {
       const targetEntry: OfflineModelEntry =
@@ -169,8 +172,21 @@ export function SettingsScreen({
       }
     } finally {
       if (mountedRef.current) {
+        setSttDownloading(false);
         setSttModelBusy(null);
         setSttDownloadPercent(null);
+      }
+    }
+  };
+
+  const handleCancelDownloadModel = async () => {
+    try {
+      await offlineSttManager.cancelDownload();
+    } catch (err) {
+      if (mountedRef.current) {
+        setSttModelError(
+          err instanceof Error ? err.message : "Could not cancel model download."
+        );
       }
     }
   };
@@ -268,6 +284,7 @@ export function SettingsScreen({
     if (!trimmed) return;
     setTranslateModelError(null);
     setTranslateDownloadPercent(0);
+    setTranslateDownloading(true);
     setTranslateModelBusy("Downloading translation model...");
     try {
       const entry =
@@ -293,8 +310,23 @@ export function SettingsScreen({
       }
     } finally {
       if (mountedRef.current) {
+        setTranslateDownloading(false);
         setTranslateModelBusy(null);
         setTranslateDownloadPercent(null);
+      }
+    }
+  };
+
+  const handleCancelDownloadTranslateModel = async () => {
+    try {
+      await offlineTranslateManager.cancelDownload();
+    } catch (err) {
+      if (mountedRef.current) {
+        setTranslateModelError(
+          err instanceof Error
+            ? err.message
+            : "Could not cancel translation model download."
+        );
       }
     }
   };
@@ -738,10 +770,21 @@ export function SettingsScreen({
 
               {sttModelBusy && (
                 <div className="space-y-1 text-xs text-teal-800">
-                  <p className="font-medium">
-                    {sttModelBusy}
-                    {sttDownloadPercent !== null ? ` (${sttDownloadPercent}%)` : ""}
-                  </p>
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="font-medium">
+                      {sttModelBusy}
+                      {sttDownloadPercent !== null ? ` (${sttDownloadPercent}%)` : ""}
+                    </p>
+                    {sttDownloading && (
+                      <button
+                        type="button"
+                        onClick={() => void handleCancelDownloadModel()}
+                        className="shrink-0 rounded-lg border border-stone-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-stone-800 hover:bg-stone-100"
+                      >
+                        Cancel
+                      </button>
+                    )}
+                  </div>
                   {sttDownloadPercent !== null && (
                     <div className="h-1.5 w-full overflow-hidden rounded-full bg-stone-200">
                       <div
@@ -935,12 +978,23 @@ export function SettingsScreen({
 
               {translateModelBusy && (
                 <div className="space-y-1 text-xs text-teal-800">
-                  <p className="font-medium">
-                    {translateModelBusy}
-                    {translateDownloadPercent !== null
-                      ? ` (${translateDownloadPercent}%)`
-                      : ""}
-                  </p>
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="font-medium">
+                      {translateModelBusy}
+                      {translateDownloadPercent !== null
+                        ? ` (${translateDownloadPercent}%)`
+                        : ""}
+                    </p>
+                    {translateDownloading && (
+                      <button
+                        type="button"
+                        onClick={() => void handleCancelDownloadTranslateModel()}
+                        className="shrink-0 rounded-lg border border-stone-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-stone-800 hover:bg-stone-100"
+                      >
+                        Cancel
+                      </button>
+                    )}
+                  </div>
                   {translateDownloadPercent !== null && (
                     <div className="h-1.5 w-full overflow-hidden rounded-full bg-stone-200">
                       <div

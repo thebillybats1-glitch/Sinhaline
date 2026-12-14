@@ -398,6 +398,12 @@ export class OfflineSttModelManager {
   async unloadModel(): Promise<void> {
     await this.plugin.unloadModel();
   }
+
+  async cancelDownload(): Promise<void> {
+    if (typeof this.plugin.cancelDownload === "function") {
+      await this.plugin.cancelDownload();
+    }
+  }
 }
 
 export function inferQuantizationFromFilename(filename: string): string {

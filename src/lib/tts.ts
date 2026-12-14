@@ -72,7 +72,8 @@ export const NO_SINHALA_VOICE_MESSAGE =
 const TTS_ECHO_TAIL_MS = 250;
 let activeTtsCount = 0;
 let ttsTailUntilMs = 0;
-let nativeTtsStopRequested = false;
+let activeNativeInvocationId = 0;
+const stoppedNativeInvocationIds = new Set<number>();
 let cachedNativeStatus: SinhalaTtsStatus | null = null;
 let inflightNativeStatusPromise: Promise<SinhalaTtsStatus | null> | null = null;
 const nativeStatusListeners = new Set<() => void>();
@@ -280,7 +281,9 @@ export function stopSpeaking(
   synth: SpeechSynthesisLike | null = getDefaultSynth(),
   nativePlugin: SinhalineTtsPluginLike | null = resolveNativeTtsPlugin()
 ): void {
-  nativeTtsStopRequested = true;
+  if (activeNativeInvocationId > 0) {
+    stoppedNativeInvocationIds.add(activeNativeInvocationId);
+  }
   activeTtsCount = 0;
   ttsTailUntilMs = Date.now() + TTS_ECHO_TAIL_MS;
   try {
@@ -340,15 +343,20 @@ export function speakSinhala(
   const webVoice = hasSynth ? findSinhalaVoice(synth!.getVoices()) : null;
 
   if (!webVoice && nativePlugin) {
-    nativeTtsStopRequested = false;
+    const invocationId = ++activeNativeInvocationId;
     const voiceLabel = cachedNativeStatus?.voiceName || "Android Sinhala TTS";
     activeTtsCount = 0;
     markTtsStarted();
 
     let settled = false;
+    const isStoppedForThisCall = () => stoppedNativeInvocationIds.has(invocationId);
+    const cleanupInvocation = () => {
+      stoppedNativeInvocationIds.delete(invocationId);
+    };
     const finishNative = (cb?: () => void) => {
       if (settled) return;
       settled = true;
+      cleanupInvocation();
       markTtsStopped();
       cb?.();
     };
@@ -362,9 +370,10 @@ export function speakSinhala(
         })
       )
         .then(() => {
-          if (nativeTtsStopRequested) {
+          if (isStoppedForThisCall()) {
             if (!settled) {
               settled = true;
+              cleanupInvocation();
               activeTtsCount = 0;
               ttsTailUntilMs = Date.now() + TTS_ECHO_TAIL_MS;
               opts?.onEnd?.();
@@ -374,9 +383,10 @@ export function speakSinhala(
           finishNative(opts?.onEnd);
         })
         .catch(() => {
-          if (nativeTtsStopRequested) {
+          if (isStoppedForThisCall()) {
             if (!settled) {
               settled = true;
+              cleanupInvocation();
               activeTtsCount = 0;
               ttsTailUntilMs = Date.now() + TTS_ECHO_TAIL_MS;
               opts?.onEnd?.();
