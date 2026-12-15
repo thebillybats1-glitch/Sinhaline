@@ -43,6 +43,10 @@ class SinhalineOfflineSttPlugin : Plugin() {
 
     @Volatile
     private var nativeContextPtr: Long = 0L
+    private val sherpaWhisper = SherpaOnnxWhisperBackend()
+
+    @Volatile
+    private var activeSttBackend: String? = null
 
     @Volatile
     private var loadedModelId: String? = null
@@ -108,25 +112,46 @@ class SinhalineOfflineSttPlugin : Plugin() {
 
                 val installedFiles = JSArray()
                 modelsDir.listFiles()
-                    ?.filter { it.isFile && it.name != MANIFEST_FILENAME && !it.name.endsWith(".part") && !it.name.endsWith(".tmp") }
+                    ?.filter {
+                        (it.isFile && it.name != MANIFEST_FILENAME && !it.name.endsWith(".part") && !it.name.endsWith(".tmp")) ||
+                            (it.isDirectory && sherpaWhisper.resolvePack(modelsDir, it.name) != null)
+                    }
                     ?.sortedBy { it.name }
                     ?.forEach { file ->
                         val item = JSObject()
                         item.put("filename", file.name)
-                        item.put("sizeBytes", file.length())
+                        val size = if (file.isDirectory) {
+                            file.listFiles()?.filter { it.isFile }?.sumOf { it.length() } ?: 0L
+                        } else {
+                            file.length()
+                        }
+                        item.put("sizeBytes", size)
                         item.put("lastModifiedMs", file.lastModified())
                         installedFiles.put(item)
                     }
 
+                val sherpaLinked = sherpaWhisper.isLinked()
+                val whisperCppReady = WhisperNativeBridge.isReady()
+
                 val ret = JSObject()
                 ret.put("supported", true)
-                ret.put("nativeBackendReady", WhisperNativeBridge.isReady())
+                ret.put("nativeBackendReady", sherpaLinked || whisperCppReady)
+                ret.put(
+                    "sttBackend",
+                    activeSttBackend ?: when {
+                        sherpaLinked -> "sherpa-onnx"
+                        whisperCppReady -> "whisper.cpp"
+                        else -> "none"
+                    }
+                )
                 ret.put("modelsDir", modelsDir.absolutePath)
                 ret.put("manifestJson", manifestJson)
                 ret.put("installedFiles", installedFiles)
                 ret.put("loadedModelId", loadedModelId)
                 ret.put("loadedFilename", loadedFilename)
-                WhisperNativeBridge.statusNote()?.let { ret.put("backendNote", it) }
+                if (!sherpaLinked && !whisperCppReady) {
+                    WhisperNativeBridge.statusNote()?.let { ret.put("backendNote", it) }
+                }
 
                 call.resolve(ret)
             } catch (e: Exception) {
@@ -410,15 +435,66 @@ class SinhalineOfflineSttPlugin : Plugin() {
 
         inferenceExecutor.execute {
             OfflineModelCoordinator.withSttExclusive {
+                val modelsDir = getModelsDir()
+                val requestedFilename = filename!!
+
+                // 1. Prefer prebuilt sherpa-onnx Whisper ONNX backend when linked and pack is available
+                if (sherpaWhisper.isLinked()) {
+                    val pack = sherpaWhisper.resolvePack(modelsDir, requestedFilename)
+                    if (pack != null) {
+                        try {
+                            val startedAt = System.currentTimeMillis()
+                            if (sherpaWhisper.isLoaded() && loadedFilename == requestedFilename && activeSttBackend == "sherpa-onnx") {
+                                val ret = JSObject()
+                                ret.put("loaded", true)
+                                ret.put("modelId", modelId ?: loadedModelId)
+                                ret.put("filename", requestedFilename)
+                                ret.put("backend", "sherpa-onnx")
+                                ret.put("loadTimeMs", 0)
+                                call.resolve(ret)
+                                return@withSttExclusive
+                            }
+                            releaseContextLocked()
+                            val ok = sherpaWhisper.load(pack, "si", resolveOptimalThreads(null))
+                            if (!ok) {
+                                call.reject("sherpa-onnx failed to initialize Whisper ONNX pack: ${pack.id}")
+                                return@withSttExclusive
+                            }
+                            activeSttBackend = "sherpa-onnx"
+                            loadedFilename = requestedFilename
+                            loadedModelId = modelId ?: pack.id
+                            lastLoadedFilename = requestedFilename
+                            lastLoadedModelId = loadedModelId
+
+                            val ret = JSObject()
+                            ret.put("loaded", true)
+                            ret.put("modelId", loadedModelId)
+                            ret.put("filename", requestedFilename)
+                            ret.put("backend", "sherpa-onnx")
+                            ret.put("loadTimeMs", System.currentTimeMillis() - startedAt)
+                            call.resolve(ret)
+                            return@withSttExclusive
+                        } catch (e: Exception) {
+                            call.reject("Failed to load sherpa-onnx Whisper model: ${e.message}", e)
+                            return@withSttExclusive
+                        }
+                    }
+                }
+
+                // 2. Fallback to optional whisper.cpp JNI backend
                 if (!WhisperNativeBridge.isReady()) {
                     call.reject(
-                        WhisperNativeBridge.statusNote()
-                            ?: "Native whisper.cpp backend is not available."
+                        if (sherpaWhisper.isLinked()) {
+                            "No Whisper ONNX pack (*encoder*.onnx, *decoder*.onnx, *tokens.txt) found in ${modelsDir.absolutePath} for $requestedFilename."
+                        } else {
+                            WhisperNativeBridge.statusNote()
+                                ?: "No offline Whisper backend (sherpa-onnx or whisper.cpp) is available."
+                        }
                     )
                     return@withSttExclusive
                 }
 
-                val modelFile = File(getModelsDir(), filename!!)
+                val modelFile = File(modelsDir, requestedFilename)
                 if (!modelFile.exists() || modelFile.length() <= 0L) {
                     call.reject("Model file not found in app storage: ${modelFile.name}")
                     return@withSttExclusive
@@ -426,11 +502,12 @@ class SinhalineOfflineSttPlugin : Plugin() {
 
                 try {
                     val startedAt = System.currentTimeMillis()
-                    if (nativeContextPtr != 0L && loadedFilename == filename) {
+                    if (nativeContextPtr != 0L && loadedFilename == requestedFilename && activeSttBackend == "whisper.cpp") {
                         val ret = JSObject()
                         ret.put("loaded", true)
                         ret.put("modelId", modelId ?: loadedModelId)
-                        ret.put("filename", filename)
+                        ret.put("filename", requestedFilename)
+                        ret.put("backend", "whisper.cpp")
                         ret.put("loadTimeMs", 0)
                         call.resolve(ret)
                         return@withSttExclusive
@@ -439,20 +516,22 @@ class SinhalineOfflineSttPlugin : Plugin() {
                     releaseContextLocked()
                     val ptr = WhisperNativeBridge.initContext(modelFile.absolutePath)
                     if (ptr == 0L) {
-                        call.reject("whisper.cpp failed to initialize model: $filename")
+                        call.reject("whisper.cpp failed to initialize model: $requestedFilename")
                         return@withSttExclusive
                     }
 
                     nativeContextPtr = ptr
-                    loadedFilename = filename
-                    loadedModelId = modelId ?: filename
-                    lastLoadedFilename = filename
+                    activeSttBackend = "whisper.cpp"
+                    loadedFilename = requestedFilename
+                    loadedModelId = modelId ?: requestedFilename
+                    lastLoadedFilename = requestedFilename
                     lastLoadedModelId = loadedModelId
 
                     val ret = JSObject()
                     ret.put("loaded", true)
                     ret.put("modelId", loadedModelId)
-                    ret.put("filename", filename)
+                    ret.put("filename", requestedFilename)
+                    ret.put("backend", "whisper.cpp")
                     ret.put("loadTimeMs", System.currentTimeMillis() - startedAt)
                     call.resolve(ret)
                 } catch (e: Exception) {
@@ -465,7 +544,7 @@ class SinhalineOfflineSttPlugin : Plugin() {
     @PluginMethod
     fun unloadModel(call: PluginCall) {
         inferenceExecutor.execute {
-            val wasLoaded = nativeContextPtr != 0L
+            val wasLoaded = nativeContextPtr != 0L || sherpaWhisper.isLoaded()
             lastLoadedFilename = null
             lastLoadedModelId = null
             releaseContextLocked()
@@ -488,28 +567,36 @@ class SinhalineOfflineSttPlugin : Plugin() {
 
         inferenceExecutor.execute {
             OfflineModelCoordinator.withSttExclusive {
-                if (!WhisperNativeBridge.isReady()) {
-                    call.reject(
-                        WhisperNativeBridge.statusNote()
-                            ?: "Native whisper.cpp backend is not available."
-                    )
-                    return@withSttExclusive
-                }
+                val modelsDir = getModelsDir()
+
                 // Seamlessly reload Whisper if it was evicted during serialized Gemma translation
-                if (nativeContextPtr == 0L && lastLoadedFilename != null) {
-                    val reloadFile = File(getModelsDir(), lastLoadedFilename!!)
-                    if (reloadFile.exists() && reloadFile.length() > 0L) {
-                        val reloadedPtr = WhisperNativeBridge.initContext(reloadFile.absolutePath)
-                        if (reloadedPtr != 0L) {
-                            nativeContextPtr = reloadedPtr
-                            loadedFilename = lastLoadedFilename
-                            loadedModelId = lastLoadedModelId ?: lastLoadedFilename
+                if (!sherpaWhisper.isLoaded() && nativeContextPtr == 0L) {
+                    if (sherpaWhisper.isLinked()) {
+                        val pack = sherpaWhisper.resolvePack(modelsDir, lastLoadedFilename)
+                        if (pack != null && sherpaWhisper.load(pack, language, threads)) {
+                            activeSttBackend = "sherpa-onnx"
+                            loadedFilename = lastLoadedFilename ?: pack.id
+                            loadedModelId = lastLoadedModelId ?: pack.id
+                        }
+                    }
+                    if (!sherpaWhisper.isLoaded() && WhisperNativeBridge.isReady() && lastLoadedFilename != null) {
+                        val reloadFile = File(modelsDir, lastLoadedFilename!!)
+                        if (reloadFile.exists() && reloadFile.length() > 0L) {
+                            val reloadedPtr = WhisperNativeBridge.initContext(reloadFile.absolutePath)
+                            if (reloadedPtr != 0L) {
+                                nativeContextPtr = reloadedPtr
+                                activeSttBackend = "whisper.cpp"
+                                loadedFilename = lastLoadedFilename
+                                loadedModelId = lastLoadedModelId ?: lastLoadedFilename
+                            }
                         }
                     }
                 }
+
+                val useSherpa = activeSttBackend == "sherpa-onnx" && sherpaWhisper.isLoaded()
                 val ctx = nativeContextPtr
-                if (ctx == 0L) {
-                    call.reject("No Whisper model is loaded. Call loadModel() first.")
+                if (!useSherpa && ctx == 0L) {
+                    call.reject("No Whisper model is loaded. Sideload a sherpa-onnx Whisper pack or call loadModel() first.")
                     return@withSttExclusive
                 }
 
@@ -517,12 +604,20 @@ class SinhalineOfflineSttPlugin : Plugin() {
                     val startedAt = System.currentTimeMillis()
                     val wavBytes = Base64.decode(audioBase64, Base64.DEFAULT)
                     val decoded = WhisperNativeBridge.decodeWavToMonoFloat(wavBytes)
-                    val text = WhisperNativeBridge.transcribePcm(
-                        contextPtr = ctx,
-                        pcmSamples = decoded.pcm16k,
-                        language = language,
-                        threads = threads
-                    ).trim()
+                    val text = if (useSherpa) {
+                        sherpaWhisper.transcribePcm16k(
+                            pcm16k = decoded.pcm16k,
+                            language = language,
+                            threads = threads
+                        ).trim()
+                    } else {
+                        WhisperNativeBridge.transcribePcm(
+                            contextPtr = ctx,
+                            pcmSamples = decoded.pcm16k,
+                            language = language,
+                            threads = threads
+                        ).trim()
+                    }
                     val sttDoneMs = System.currentTimeMillis()
 
                     val ret = JSObject()
@@ -530,6 +625,7 @@ class SinhalineOfflineSttPlugin : Plugin() {
                     ret.put("latencyMs", sttDoneMs - startedAt)
                     ret.put("sttDoneMs", sttDoneMs)
                     ret.put("durationSec", decoded.durationSec)
+                    ret.put("backend", if (useSherpa) "sherpa-onnx" else "whisper.cpp")
                     loadedModelId?.let { ret.put("modelId", it) }
                     call.resolve(ret)
                 } catch (e: Exception) {
@@ -574,17 +670,19 @@ class SinhalineOfflineSttPlugin : Plugin() {
     private class DownloadCancelledException(message: String) : IOException(message)
 
     private fun releaseContextLocked() {
+        sherpaWhisper.unload()
         val ptr = nativeContextPtr
         if (ptr != 0L) {
             nativeContextPtr = 0L
-            loadedFilename = null
-            loadedModelId = null
             try {
                 WhisperNativeBridge.freeContext(ptr)
             } catch (_: Exception) {
                 // ignore teardown errors
             }
         }
+        activeSttBackend = null
+        loadedFilename = null
+        loadedModelId = null
     }
 
     private fun emitDownloadProgress(filename: String, downloaded: Long, total: Long) {
