@@ -140,6 +140,19 @@ describe("Milestone 4: Fine-Tune ZIP/JSONL Pack Exporter, Minimal UI Controls & 
     expect(convSrc).toContain("onExportFineTunePack?:");
     expect(convSrc).toContain("Catch 15s");
     expect(convSrc).toContain("Export Pack");
+
+    const appSrc = fs.readFileSync(path.resolve("src/App.tsx"), "utf8");
+    expect(appSrc).toContain("serializeSttAndTranslate:");
+    expect(appSrc).toContain("persistClipLatencyTelemetry(clipId, telemetry)");
+    expect(appSrc).toContain("startNativeLiveSessionWithPreset");
+    expect(appSrc).toContain("onChangeLiveScenario={handleChangeLiveScenario}");
+    expect(appSrc).toContain("onCatchLast15s={handleCatchLast15s}");
+    expect(appSrc).toContain("onExportFineTunePack={handleExportFineTunePack}");
+    expect(appSrc).toContain("onPlayRawClip={handlePlayRawClip}");
+    expect(appSrc).toContain("onVerifyClip={handleVerifyClip}");
+    expect(appSrc).toContain("onSaveAsUserSlang={handleAddUserSlang}");
+    expect(appSrc).toContain("onAddUserSlang={handleAddUserSlang}");
+    expect(appSrc).toContain("onDeleteUserSlang={handleDeleteUserSlang}");
   });
 
   it("passes the cafeteria offline-first benchmark with zero heavy-model overlap and valid ZIP export", async () => {

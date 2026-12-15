@@ -14,11 +14,13 @@ import type {
   HealthResponse,
   HistoryTurn,
   InputMode,
+  LiveScenarioId,
   PresetId,
   ReplyRegister,
   SuggestedReply,
   ThemeMode,
   Turn,
+  UserSlangEntry,
   VadBackend,
   VadSensitivity
 } from "../shared/types";
@@ -44,7 +46,23 @@ import {
   translateAndSuggestHybrid
 } from "./lib/hybrid-client";
 import { initOfflineSttProvider } from "./lib/offline-stt";
-import { initOfflineTranslateProvider } from "./lib/offline-translate";
+import {
+  initOfflineTranslateProvider,
+  offlineTranslateManager
+} from "./lib/offline-translate";
+import {
+  buildFineTunePackZip,
+  exportFineTunePack
+} from "./lib/finetune-exporter";
+import {
+  base64WavToBlob,
+  isNativeLiveAudioAvailable,
+  LiveAudioDiarizer,
+  persistClipLatencyTelemetry,
+  startNativeLiveSessionWithPreset,
+  syncLiveScenarioPreset,
+  type UtteranceClip
+} from "./lib/native-live-audio";
 import { subscribeNetworkStatus } from "./lib/platform";
 import {
   startLiveVadSession,
@@ -118,6 +136,7 @@ function buildHistoryWindow(turns: readonly Turn[], excludeTurnId?: string): His
     .slice(-10)
     .map((t) => ({
       speaker: t.speaker,
+      ...(t.speakerLabel ? { speakerLabel: t.speakerLabel } : {}),
       sinhalaText: t.sinhalaText,
       englishText: t.englishText
     }));
@@ -194,6 +213,7 @@ export function App() {
   const [liveState, setLiveState] = useState<LiveListenState>(INITIAL_LIVE_STATE);
   const [offlineSttAvailable, setOfflineSttAvailable] = useState(false);
   const [offlineTranslateAvailable, setOfflineTranslateAvailable] = useState(false);
+  const [userSlangEntries, setUserSlangEntries] = useState<UserSlangEntry[]>([]);
   const lastWarmupRef = useRef(0);
   const activeRequestControllerRef = useRef<AbortController | null>(null);
   const busyTokenRef = useRef(0);
@@ -317,6 +337,14 @@ export function App() {
       }
     };
     void refreshOfflineCapabilities();
+    void offlineTranslateManager
+      .listUserSlang()
+      .then((entries) => {
+        if (!cancelled) {
+          setUserSlangEntries(entries);
+        }
+      })
+      .catch(() => {});
     return () => {
       cancelled = true;
     };
@@ -537,11 +565,13 @@ export function App() {
             },
             getConversationNote: () =>
               conversationsRef.current.find((c) => c.id === targetConversationId)?.note,
-            createPlaceholderTurn: ({ id, audioMs }) => {
+            createPlaceholderTurn: ({ id, audioMs, clipId, speakerLabel }) => {
               const now = new Date().toISOString();
               const placeholder: Turn = {
                 id,
                 speaker: "them",
+                ...(speakerLabel ? { speakerLabel } : {}),
+                ...(clipId ? { clipId } : {}),
                 createdAt: now,
                 audioMs,
                 sinhalaText: "",
@@ -625,6 +655,17 @@ export function App() {
               if (liveQueueRef.current !== queue) return;
               setLiveState((prev) => ({ ...prev, pendingCount }));
             },
+            onLatencyTelemetry: (turnId, telemetry, clipId) => {
+              mutateTargetConversation((conv) => ({
+                ...conv,
+                turns: conv.turns.map((t) =>
+                  t.id === turnId ? { ...t, latencyTelemetry: telemetry } : t
+                )
+              }));
+              if (clipId) {
+                void persistClipLatencyTelemetry(clipId, telemetry).catch(() => {});
+              }
+            },
             onAuthError: (message) => {
               if (liveQueueRef.current !== queue) return;
               triggerHaptic("error");
@@ -639,6 +680,8 @@ export function App() {
           {
             maxPending: 4,
             maxConcurrentStt: 2,
+            serializeSttAndTranslate:
+              routeNow === "offline" || isNativeLiveAudioAvailable(),
             makeTurnId,
             isAuthError: (err) => err instanceof ApiClientError && err.status === 401
           }
@@ -647,30 +690,100 @@ export function App() {
         liveQueueRef.current = queue;
 
         try {
-          const session = await startLiveVadSession({
-            sensitivity: settingsRef.current.vadSensitivity,
-            onSegment: (segment) => {
-              if (liveStartSeqRef.current !== startSeq) return;
-              queue.enqueue(segment);
-            },
-            onTelemetry: (telemetry) => {
-              if (liveStartSeqRef.current !== startSeq) return;
-              setLiveState((prev) => ({
-                ...prev,
-                level: telemetry.level,
-                isSpeaking: telemetry.isSpeaking,
-                mutedByTts: telemetry.mutedByTts,
-                activeSpeechMs: telemetry.activeSpeechMs,
-                vadBackend: telemetry.backend
-              }));
-            },
-            onError: (message) => {
-              if (liveStartSeqRef.current !== startSeq) return;
-              triggerHaptic("error");
-              setErrorState({ message });
-              void stopLiveListen({ flush: false });
+          let session: LiveVadSession;
+          if (isNativeLiveAudioAvailable()) {
+            const segListener = await LiveAudioDiarizer.addListener(
+              "liveSegment",
+              (ev) => {
+                if (liveStartSeqRef.current !== startSeq) return;
+                queue.enqueue({
+                  blob: base64WavToBlob(ev.audioBase64),
+                  mimeType: "audio/wav",
+                  durationMs: ev.durationMs,
+                  speechMs: ev.durationMs,
+                  reason: ev.reason === "max_length" ? "max_length" : "silence",
+                  audioEndMs: ev.audioEndMs,
+                  clipId: ev.id,
+                  speakerLabel: ev.speakerLabel
+                });
+              }
+            );
+            const telListener = await LiveAudioDiarizer.addListener(
+              "liveTelemetry",
+              (ev) => {
+                if (liveStartSeqRef.current !== startSeq) return;
+                setLiveState((prev) => ({
+                  ...prev,
+                  level: ev.level,
+                  isSpeaking: ev.isSpeaking,
+                  mutedByTts: false,
+                  activeSpeechMs: ev.activeSpeechMs,
+                  vadBackend: "silero"
+                }));
+              }
+            );
+            const errListener = await LiveAudioDiarizer.addListener(
+              "liveError",
+              (ev) => {
+                if (liveStartSeqRef.current !== startSeq) return;
+                triggerHaptic("error");
+                setErrorState({ message: ev.message });
+                void stopLiveListen({ flush: false });
+              }
+            );
+            try {
+              await startNativeLiveSessionWithPreset({
+                scenario: settingsRef.current.liveScenario
+              });
+            } catch (nativeErr) {
+              await segListener.remove().catch(() => {});
+              await telListener.remove().catch(() => {});
+              await errListener.remove().catch(() => {});
+              throw nativeErr;
             }
-          });
+            session = {
+              backend: "silero",
+              setSensitivity: () => {},
+              setPaused: (paused) => {
+                void (paused
+                  ? LiveAudioDiarizer.pauseSession()
+                  : LiveAudioDiarizer.resumeSession()
+                ).catch(() => {});
+              },
+              flushCurrent: () => {},
+              stop: async () => {
+                await segListener.remove().catch(() => {});
+                await telListener.remove().catch(() => {});
+                await errListener.remove().catch(() => {});
+                await LiveAudioDiarizer.stopSession().catch(() => {});
+              }
+            };
+          } else {
+            session = await startLiveVadSession({
+              sensitivity: settingsRef.current.vadSensitivity,
+              onSegment: (segment) => {
+                if (liveStartSeqRef.current !== startSeq) return;
+                queue.enqueue(segment);
+              },
+              onTelemetry: (telemetry) => {
+                if (liveStartSeqRef.current !== startSeq) return;
+                setLiveState((prev) => ({
+                  ...prev,
+                  level: telemetry.level,
+                  isSpeaking: telemetry.isSpeaking,
+                  mutedByTts: telemetry.mutedByTts,
+                  activeSpeechMs: telemetry.activeSpeechMs,
+                  vadBackend: telemetry.backend
+                }));
+              },
+              onError: (message) => {
+                if (liveStartSeqRef.current !== startSeq) return;
+                triggerHaptic("error");
+                setErrorState({ message });
+                void stopLiveListen({ flush: false });
+              }
+            });
+          }
 
           if (liveStartSeqRef.current !== startSeq) {
             queue.dispose();
@@ -736,6 +849,133 @@ export function App() {
   const handleUpdateVadSensitivity = useCallback((vadSensitivity: VadSensitivity) => {
     setSettings((prev) => ({ ...prev, vadSensitivity }));
     liveSessionRef.current?.setSensitivity(vadSensitivity);
+  }, []);
+
+  const handleChangeLiveScenario = useCallback((liveScenario: LiveScenarioId) => {
+    setSettings((prev) => ({ ...prev, liveScenario }));
+    void syncLiveScenarioPreset(liveScenario).catch(() => {});
+  }, []);
+
+  const handleCatchLast15s = useCallback(async () => {
+    if (!isNativeLiveAudioAvailable()) {
+      setErrorState({
+        message: "Catch 15s ring buffer is available inside the Android app during Live Listen."
+      });
+      return;
+    }
+    try {
+      const ev = await LiveAudioDiarizer.catchLast15s({ seconds: 15 });
+      if (liveQueueRef.current) {
+        liveQueueRef.current.enqueue({
+          blob: base64WavToBlob(ev.audioBase64),
+          mimeType: "audio/wav",
+          durationMs: ev.durationMs,
+          speechMs: ev.durationMs,
+          reason: "manual_flush",
+          audioEndMs: ev.audioEndMs,
+          clipId: ev.id,
+          speakerLabel: ev.speakerLabel
+        });
+      }
+      triggerHaptic("start");
+    } catch (err) {
+      triggerHaptic("error");
+      setErrorState(toErrorState(err, "Could not capture the last 15 seconds."));
+    }
+  }, []);
+
+  const handlePlayRawClip = useCallback(async (clipId: string) => {
+    if (!isNativeLiveAudioAvailable() || !clipId) return;
+    try {
+      await LiveAudioDiarizer.playClip({ id: clipId });
+    } catch (err) {
+      setErrorState(toErrorState(err, "Could not play raw WAV clip."));
+    }
+  }, []);
+
+  const handleVerifyClip = useCallback(async (turn: Turn) => {
+    if (!isNativeLiveAudioAvailable() || !turn.clipId) return;
+    try {
+      await LiveAudioDiarizer.updateClip({
+        id: turn.clipId,
+        whisperTranscript: turn.sinhalaText,
+        gemmaTranslation: turn.englishText,
+        verificationStatus: turn.userEdited ? "edited" : "verified"
+      });
+    } catch (err) {
+      setErrorState(toErrorState(err, "Could not verify utterance clip."));
+    }
+  }, []);
+
+  const handleAddUserSlang = useCallback(
+    async (entry: { sinhala: string; singlish: string; english: string }) => {
+      try {
+        await offlineTranslateManager.upsertUserSlang({
+          sinhala: entry.sinhala,
+          singlish: entry.singlish,
+          english: entry.english,
+          register: "casual"
+        });
+        const next = await offlineTranslateManager.listUserSlang();
+        setUserSlangEntries(next);
+      } catch (err) {
+        setErrorState(toErrorState(err, "Could not save custom slang entry."));
+      }
+    },
+    []
+  );
+
+  const handleDeleteUserSlang = useCallback(async (id: string) => {
+    try {
+      await offlineTranslateManager.deleteUserSlang(id);
+      const next = await offlineTranslateManager.listUserSlang();
+      setUserSlangEntries(next);
+    } catch (err) {
+      setErrorState(toErrorState(err, "Could not delete custom slang entry."));
+    }
+  }, []);
+
+  const handleExportFineTunePack = useCallback(async () => {
+    try {
+      if (isNativeLiveAudioAvailable()) {
+        await exportFineTunePack({ onlyVerifiedOrEdited: true, share: true });
+        return;
+      }
+      const clips: UtteranceClip[] = activeConversationRef.current.turns
+        .filter((t) => t.speaker === "them" && t.sinhalaText.trim().length > 0)
+        .map((t) => ({
+          id: t.clipId || t.id,
+          sessionId: activeConversationRef.current.id,
+          speakerLabel: t.speakerLabel || "Speaker 1",
+          scenario: settingsRef.current.liveScenario,
+          createdAt: Date.parse(t.createdAt) || Date.now(),
+          durationMs: t.audioMs ?? 0,
+          rawWavPath: "",
+          whisperTranscript: t.originalSinhalaText || t.sinhalaText,
+          gemmaTranslation: t.englishText,
+          correctedTranscript: t.userEdited ? t.sinhalaText : "",
+          correctedTranslation: "",
+          verificationStatus: t.userEdited ? "edited" : "verified",
+          latencyJson: t.latencyTelemetry ? JSON.stringify(t.latencyTelemetry) : ""
+        }));
+      const pack = buildFineTunePackZip({
+        clips,
+        onlyVerifiedOrEdited: false
+      });
+      const blob = new Blob([pack.zipBytes.buffer as ArrayBuffer], {
+        type: "application/zip"
+      });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `sinhaline-finetune-pack-${Date.now()}.zip`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      setErrorState(toErrorState(err, "Could not export Fine-Tune Pack."));
+    }
   }, []);
 
   const handleChangeInputMode = useCallback(
@@ -1535,6 +1775,9 @@ export function App() {
           onStopLiveListen={() => void stopLiveListen({ flush: true })}
           onToggleLivePause={toggleLivePause}
           onChangeVadSensitivity={handleUpdateVadSensitivity}
+          onChangeLiveScenario={handleChangeLiveScenario}
+          onCatchLast15s={handleCatchLast15s}
+          onExportFineTunePack={handleExportFineTunePack}
         />
       )}
 
@@ -1595,6 +1838,9 @@ export function App() {
           showSinglish={settings.showSinglish}
           onClose={() => setShowPhrasebook(false)}
           onSelectPhrase={handleSelectSuggestedReply}
+          userSlangEntries={userSlangEntries}
+          onAddUserSlang={handleAddUserSlang}
+          onDeleteUserSlang={handleDeleteUserSlang}
         />
       )}
 
@@ -1617,6 +1863,9 @@ export function App() {
             setInputMode("ptt");
             setRerecordTurnId(turnId);
           }}
+          onPlayRawClip={handlePlayRawClip}
+          onVerifyClip={handleVerifyClip}
+          onSaveAsUserSlang={handleAddUserSlang}
         />
       )}
       </div>

@@ -30,7 +30,12 @@ export interface LiveListenTransport {
 export interface LiveQueueCallbacks {
   getHistory: (excludeTurnId?: string) => HistoryTurn[];
   getConversationNote: () => string | undefined;
-  createPlaceholderTurn: (params: { id: string; audioMs: number }) => void;
+  createPlaceholderTurn: (params: {
+    id: string;
+    audioMs: number;
+    clipId?: string;
+    speakerLabel?: string;
+  }) => void;
   updateTurnTranscribed: (turnId: string, stt: TranscribeResponse) => void;
   updateTurnTranslated: (
     turnId: string,
@@ -172,7 +177,12 @@ export class LiveTurnQueue {
 
     const id = this.makeTurnId();
     const audioEndMs = segment.audioEndMs ?? Date.now();
-    this.callbacks.createPlaceholderTurn({ id, audioMs: segment.durationMs });
+    this.callbacks.createPlaceholderTurn({
+      id,
+      audioMs: segment.durationMs,
+      clipId: segment.clipId,
+      speakerLabel: segment.speakerLabel
+    });
 
     let settled = false;
     let resolveStt!: (res: SttOutcome) => void;
