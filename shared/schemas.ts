@@ -8,6 +8,7 @@ export const ReplyToneSchema = z.enum(["polite", "casual", "short"]);
 
 export const HistoryTurnSchema = z.object({
   speaker: SpeakerSchema,
+  speakerLabel: z.string().max(80).optional(),
   sinhalaText: z.string().max(2000),
   englishText: z.string().max(2000)
 });
@@ -33,6 +34,7 @@ export const TranscribeResponseSchema = z.object({
   confidence: z.number().min(0).max(1).optional(),
   engine: z.string().min(1),
   latencyMs: z.number().nonnegative(),
+  sttDoneMs: z.number().nonnegative().optional(),
   fallbackFrom: z.string().optional(),
   fallbackReason: z.string().optional()
 });
@@ -47,7 +49,8 @@ export const TranslateAndSuggestResponseSchema = z.object({
   englishText: z.string().trim().min(1),
   isUncertain: z.boolean().default(false),
   uncertaintyNote: z.string().trim().optional(),
-  suggestedReplies: z.array(SuggestedReplySchema).min(2).max(3)
+  suggestedReplies: z.array(SuggestedReplySchema).min(2).max(3),
+  translateDoneMs: z.number().nonnegative().optional()
 });
 
 export const ToSinhalaRequestSchema = z.object({

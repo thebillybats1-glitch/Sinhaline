@@ -21,7 +21,16 @@
 -keep class lk.sinhaline.app.translate.SinhalineOfflineTranslatePlugin { *; }
 -keep class lk.sinhaline.app.translate.NativeTranslateBackend { *; }
 -keep class lk.sinhaline.app.tts.SinhalineTtsPlugin { *; }
+-keep class lk.sinhaline.app.live.LiveAudioDiarizerPlugin { *; }
 -keep class lk.sinhaline.app.stt.WhisperNativeBridge {
     native <methods>;
     public *;
 }
+
+# Keep prebuilt ONNX Runtime, sherpa-onnx, and LiteRT-LM JNI classes/methods
+-keep class ai.onnxruntime.** { *; }
+-keep class com.k2fsa.sherpa.onnx.** { *; }
+-keep class com.google.ai.edge.litertlm.** { *; }
+-keep class lk.sinhaline.app.OfflineModelCoordinator { *; }
+-keep class lk.sinhaline.app.translate.LiteRtLmTranslateBackend { *; }
+-keep class lk.sinhaline.app.translate.ColomboSlangFtsStore { *; }

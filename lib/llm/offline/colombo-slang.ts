@@ -1,4 +1,4 @@
-import type { ReplyRegister } from "../../../shared/types.js";
+import type { HistoryTurn, ReplyRegister, UserSlangEntry } from "../../../shared/types.js";
 import {
   OFFLINE_PHRASEBOOK,
   normalizeLookupText,
@@ -24,7 +24,7 @@ export interface ColomboSlangEntry {
 }
 
 export interface PhraseMatchProvenance {
-  source: "phrasebook" | "colombo-slang";
+  source: "phrasebook" | "colombo-slang" | "user-slang";
   entryId: string;
   register: ReplyRegister | "neutral";
   context?: string;
@@ -533,11 +533,16 @@ export function matchExactColomboSlang(query: string): ExactPhraseMatchResult | 
 }
 
 /**
- * Checks exact normalized match across phrasebook first and Colombo slang second,
- * returning full provenance and register so callers prioritize exact matches over fuzzy matches.
+ * Checks exact normalized match across user-defined slang first, phrasebook second,
+ * and built-in Colombo slang third, returning full provenance and register so callers
+ * prioritize user corrections and exact matches over fuzzy matches.
  */
 export function matchExactPhraseOrSlang(query: string): ExactPhraseMatchResult | null {
-  return matchExactPhrasebook(query) ?? matchExactColomboSlang(query);
+  return (
+    matchExactUserSlang(query) ??
+    matchExactPhrasebook(query) ??
+    matchExactColomboSlang(query)
+  );
 }
 
 function extractSearchTokens(query: string): string[] {
@@ -851,4 +856,214 @@ export async function searchColomboSlangFts(
 ): Promise<ColomboSlangFtsResult[]> {
   const retriever = await getSharedRetriever();
   return retriever.search(query, opts);
+}
+
+// ---------------------------------------------------------------------------
+// User Slang Memory (in-memory mirror synced with Android SQLite `user_slang_fts`)
+// ---------------------------------------------------------------------------
+
+const userSlangMemory = new Map<string, UserSlangEntry>();
+
+function userSlangToColomboEntry(entry: UserSlangEntry): ColomboSlangEntry {
+  const variants = entry.variants
+    .split(/[\s,]+/)
+    .map((v) => v.trim())
+    .filter(Boolean);
+  return {
+    id: entry.id,
+    sinhala: entry.sinhala,
+    singlish: entry.singlish,
+    singlishVariants: variants,
+    english: entry.english,
+    register: entry.register,
+    context: entry.context || "User-defined slang correction",
+    category: "general"
+  };
+}
+
+export function upsertUserSlangEntry(
+  input: Omit<UserSlangEntry, "id" | "source" | "updatedAt"> & {
+    id?: string;
+    updatedAt?: number;
+  }
+): UserSlangEntry {
+  const id =
+    input.id?.trim() ||
+    `usr_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+  const entry: UserSlangEntry = {
+    id,
+    sinhala: input.sinhala.trim(),
+    singlish: input.singlish.trim(),
+    variants: input.variants.trim(),
+    english: input.english.trim(),
+    register: input.register ?? "casual",
+    context: input.context.trim(),
+    source: "user-slang",
+    score: 1.5,
+    updatedAt: input.updatedAt ?? Date.now()
+  };
+  userSlangMemory.set(id, entry);
+  return entry;
+}
+
+export function deleteUserSlangEntry(id: string): boolean {
+  return userSlangMemory.delete(id.trim());
+}
+
+export function listUserSlangEntries(limit = 200): UserSlangEntry[] {
+  return Array.from(userSlangMemory.values())
+    .sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0))
+    .slice(0, Math.max(1, limit));
+}
+
+export function clearUserSlangEntries(): void {
+  userSlangMemory.clear();
+}
+
+export function hydrateUserSlangEntries(entries: readonly UserSlangEntry[]): void {
+  userSlangMemory.clear();
+  for (const entry of entries) {
+    if (entry.id) {
+      userSlangMemory.set(entry.id, { ...entry, source: "user-slang" });
+    }
+  }
+}
+
+export function matchExactUserSlang(query: string): ExactPhraseMatchResult | null {
+  if (userSlangMemory.size === 0) return null;
+  const normQuery = buildNormalizedVariants(query);
+  if (!normQuery.primary) return null;
+
+  for (const userEntry of listUserSlangEntries(500)) {
+    const asColombo = userSlangToColomboEntry(userEntry);
+    const matchedField: PhraseMatchProvenance["matchedField"] | null =
+      matchesNormalized(normQuery, userEntry.sinhala)
+        ? "sinhala"
+        : matchesNormalized(normQuery, userEntry.singlish)
+          ? "singlish"
+          : asColombo.singlishVariants.some((v) => matchesNormalized(normQuery, v))
+            ? "singlishVariant"
+            : matchesNormalized(normQuery, userEntry.english)
+              ? "english"
+              : null;
+
+    if (matchedField) {
+      return {
+        entry: slangToPhraseEntry(asColombo),
+        score: 1,
+        exact: true,
+        slangEntry: asColombo,
+        provenance: {
+          source: "user-slang",
+          entryId: userEntry.id,
+          register: userEntry.register,
+          context: userEntry.context || undefined,
+          matchedField
+        }
+      };
+    }
+  }
+  return null;
+}
+
+export async function searchUserSlangEntries(
+  query: string,
+  opts: { limit?: number; register?: ReplyRegister } = {}
+): Promise<ColomboSlangFtsResult[]> {
+  const entries = listUserSlangEntries(500).map(userSlangToColomboEntry);
+  if (entries.length === 0) return [];
+  const retriever = new InMemoryBm25FtsRetriever(entries);
+  const hits = await retriever.search(query, opts);
+  return hits.map((h) => ({ ...h, score: h.score + 1.0 }));
+}
+
+export interface CombinedSlangHit {
+  entry: ColomboSlangEntry;
+  source: "user-slang" | "colombo-slang";
+  score: number;
+}
+
+/**
+ * Searches user-defined slang memory FIRST and merges non-duplicate hits from
+ * the built-in Colombo slang FTS5 corpus.
+ */
+export async function searchCombinedSlang(
+  query: string,
+  opts: { limit?: number; register?: ReplyRegister } = {}
+): Promise<CombinedSlangHit[]> {
+  const limit = Math.max(1, opts.limit ?? 5);
+  const [userHits, builtInHits] = await Promise.all([
+    searchUserSlangEntries(query, { limit, register: opts.register }),
+    searchColomboSlangFts(query, { limit, register: opts.register })
+  ]);
+
+  const merged: CombinedSlangHit[] = [];
+  const seen = new Set<string>();
+  const keyFor = (entry: ColomboSlangEntry): string =>
+    normalizeLookupText(entry.singlish) ||
+    normalizeLookupText(entry.sinhala) ||
+    entry.id;
+
+  for (const hit of userHits) {
+    const key = keyFor(hit.entry);
+    if (!seen.has(key)) {
+      seen.add(key);
+      merged.push({ entry: hit.entry, source: "user-slang", score: hit.score });
+    }
+  }
+  for (const hit of builtInHits) {
+    if (merged.length >= limit) break;
+    const key = keyFor(hit.entry);
+    if (!seen.has(key)) {
+      seen.add(key);
+      merged.push({ entry: hit.entry, source: "colombo-slang", score: hit.score });
+    }
+  }
+  return merged.slice(0, limit);
+}
+
+/**
+ * Formats prioritized user slang + built-in Colombo slang hits into a prompt block
+ * for on-device LiteRT-LM translation.
+ */
+export async function formatCombinedSlangHintsForPrompt(
+  query: string,
+  limit = 4
+): Promise<string> {
+  const hits = await searchCombinedSlang(query, { limit });
+  if (hits.length === 0) return "";
+  const lines = hits.map((hit) => {
+    const tag = hit.source === "user-slang" ? "[User]" : "[Colombo]";
+    const term = [hit.entry.sinhala, hit.entry.singlish]
+      .filter((part) => part.trim().length > 0)
+      .join(" / ");
+    return `- ${tag} ${term} = ${hit.entry.english} (${hit.entry.register})`;
+  });
+  return `Slang & User Glossary Hints:\n${lines.join("\n")}`;
+}
+
+/**
+ * Formats the most recent `maxTurns` (default 2) speaker-labeled conversation turns
+ * for passing into offline LiteRT-LM translation context.
+ */
+export function formatSpeakerContextPrompt(
+  history: readonly HistoryTurn[] | undefined,
+  maxTurns = 2
+): string {
+  if (!history || history.length === 0 || maxTurns <= 0) return "";
+  const recent = history.slice(-maxTurns);
+  const lines = recent
+    .map((turn) => {
+      const label =
+        turn.speakerLabel?.trim() || (turn.speaker === "me" ? "Me" : "Speaker");
+      const si = turn.sinhalaText.trim();
+      const en = turn.englishText.trim();
+      if (si && en) return `- ${label}: "${si}" => "${en}"`;
+      if (si) return `- ${label}: "${si}"`;
+      if (en) return `- ${label}: "${en}"`;
+      return "";
+    })
+    .filter(Boolean);
+  if (lines.length === 0) return "";
+  return `Recent Speaker Context (last ${lines.length} turn${lines.length === 1 ? "" : "s"}):\n${lines.join("\n")}`;
 }

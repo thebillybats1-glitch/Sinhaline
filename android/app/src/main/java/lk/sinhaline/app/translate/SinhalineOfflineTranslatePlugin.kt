@@ -24,6 +24,7 @@ import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
+import lk.sinhaline.app.OfflineModelCoordinator
 import lk.sinhaline.app.stt.SinhalineOfflineSttPlugin
 
 /**
@@ -58,6 +59,8 @@ class SinhalineOfflineTranslatePlugin : Plugin() {
     private val downloadCancelled = AtomicBoolean(false)
 
     private val backends: MutableMap<String, NativeTranslateBackend> = mutableMapOf()
+    private var liteRtBackend: LiteRtLmTranslateBackend? = null
+    private var slangStore: ColomboSlangFtsStore? = null
 
     @Volatile
     private var loadedModelId: String? = null
@@ -68,10 +71,29 @@ class SinhalineOfflineTranslatePlugin : Plugin() {
     @Volatile
     private var loadedRuntime: String? = null
 
+    @Volatile
+    private var lastLoadedModelId: String? = null
+
+    @Volatile
+    private var lastLoadedFilename: String? = null
+
+    @Volatile
+    private var lastLoadedRuntime: String? = null
+
     override fun load() {
         super.load()
+        OfflineModelCoordinator.registerTranslateUnloader {
+            unloadLocked()
+        }
         try {
-            registerBackend(LiteRtLmTranslateBackend(context))
+            slangStore = ColomboSlangFtsStore(context)
+        } catch (_: Exception) {
+            // Keep plugin usable even if SQLite is unavailable during early init
+        }
+        try {
+            val backend = LiteRtLmTranslateBackend(context)
+            liteRtBackend = backend
+            registerBackend(backend)
         } catch (_: Exception) {
             // Keep plugin usable even if context is unavailable during early initialization
         }
@@ -434,46 +456,51 @@ class SinhalineOfflineTranslatePlugin : Plugin() {
         }
 
         inferenceExecutor.execute {
-            val backend = backends[runtime]
-            if (backend == null) {
-                call.reject("Native runtime '$runtime' is not linked in this APK build.")
-                return@execute
-            }
+            OfflineModelCoordinator.withTranslateExclusive {
+                val backend = backends[runtime]
+                if (backend == null) {
+                    call.reject("Native runtime '$runtime' is not linked in this APK build.")
+                    return@withTranslateExclusive
+                }
 
-            val modelFile = File(getModelsDir(), filename!!)
-            if (!modelFile.exists() || modelFile.length() <= 0L) {
-                call.reject("Translation model file not found: $filename")
-                return@execute
-            }
+                val modelFile = File(getModelsDir(), filename!!)
+                if (!modelFile.exists() || modelFile.length() <= 0L) {
+                    call.reject("Translation model file not found: $filename")
+                    return@withTranslateExclusive
+                }
 
-            try {
-                val startedAt = System.currentTimeMillis()
-                if (loadedFilename == filename && loadedRuntime == runtime) {
+                try {
+                    val startedAt = System.currentTimeMillis()
+                    if (loadedFilename == filename && loadedRuntime == runtime) {
+                        val ret = JSObject()
+                        ret.put("loaded", true)
+                        ret.put("modelId", modelId ?: loadedModelId)
+                        ret.put("filename", filename)
+                        ret.put("loadTimeMs", 0)
+                        call.resolve(ret)
+                        return@withTranslateExclusive
+                    }
+                    unloadLocked()
+                    if (!backend.load(modelFile.absolutePath)) {
+                        call.reject("Native runtime '$runtime' failed to load $filename")
+                        return@withTranslateExclusive
+                    }
+                    loadedFilename = filename
+                    loadedModelId = modelId ?: filename
+                    loadedRuntime = runtime
+                    lastLoadedFilename = filename
+                    lastLoadedModelId = loadedModelId
+                    lastLoadedRuntime = runtime
+
                     val ret = JSObject()
                     ret.put("loaded", true)
-                    ret.put("modelId", modelId ?: loadedModelId)
+                    ret.put("modelId", loadedModelId)
                     ret.put("filename", filename)
-                    ret.put("loadTimeMs", 0)
+                    ret.put("loadTimeMs", System.currentTimeMillis() - startedAt)
                     call.resolve(ret)
-                    return@execute
+                } catch (e: Exception) {
+                    call.reject("Failed to load translation model: ${e.message}", e)
                 }
-                unloadLocked()
-                if (!backend.load(modelFile.absolutePath)) {
-                    call.reject("Native runtime '$runtime' failed to load $filename")
-                    return@execute
-                }
-                loadedFilename = filename
-                loadedModelId = modelId ?: filename
-                loadedRuntime = runtime
-
-                val ret = JSObject()
-                ret.put("loaded", true)
-                ret.put("modelId", loadedModelId)
-                ret.put("filename", filename)
-                ret.put("loadTimeMs", System.currentTimeMillis() - startedAt)
-                call.resolve(ret)
-            } catch (e: Exception) {
-                call.reject("Failed to load translation model: ${e.message}", e)
             }
         }
     }
@@ -482,7 +509,11 @@ class SinhalineOfflineTranslatePlugin : Plugin() {
     fun unloadModel(call: PluginCall) {
         inferenceExecutor.execute {
             val wasLoaded = loadedFilename != null
+            lastLoadedFilename = null
+            lastLoadedModelId = null
+            lastLoadedRuntime = null
             unloadLocked()
+            OfflineModelCoordinator.markTranslateUnloaded()
             val ret = JSObject()
             ret.put("unloaded", wasLoaded)
             call.resolve(ret)
@@ -503,24 +534,155 @@ class SinhalineOfflineTranslatePlugin : Plugin() {
         }
 
         inferenceExecutor.execute {
-            val runtime = loadedRuntime
-            val backend = runtime?.let { backends[it] }
-            if (backend == null || loadedFilename == null) {
-                call.reject("No offline translation model is loaded.")
-                return@execute
-            }
+            OfflineModelCoordinator.withTranslateExclusive {
+                // Seamlessly reload translation model if it was evicted during serialized Whisper STT
+                if (loadedFilename == null && lastLoadedFilename != null && lastLoadedRuntime != null) {
+                    val reloadBackend = backends[lastLoadedRuntime]
+                    val reloadFile = File(getModelsDir(), lastLoadedFilename!!)
+                    if (reloadBackend != null && reloadFile.exists() && reloadFile.length() > 0L) {
+                        if (reloadBackend.load(reloadFile.absolutePath)) {
+                            loadedFilename = lastLoadedFilename
+                            loadedModelId = lastLoadedModelId ?: lastLoadedFilename
+                            loadedRuntime = lastLoadedRuntime
+                        }
+                    }
+                }
 
+                val runtime = loadedRuntime
+                val backend = runtime?.let { backends[it] }
+                if (backend == null || loadedFilename == null) {
+                    call.reject("No offline translation model is loaded.")
+                    return@withTranslateExclusive
+                }
+
+                try {
+                    val slangHints = try {
+                        slangStore?.formatSlangHintsForPrompt(text, limit = 4).orEmpty()
+                    } catch (_: Exception) {
+                        ""
+                    }
+                    val combinedContext = listOfNotNull(
+                        contextPrompt?.takeIf { it.isNotBlank() },
+                        slangHints.takeIf { it.isNotBlank() }
+                    ).joinToString("\n\n").ifBlank { null }
+
+                    val startedAt = System.currentTimeMillis()
+                    val out = backend.translate(text, sourceLang, targetLang, register, combinedContext)
+                    val translateDoneMs = System.currentTimeMillis()
+                    val ret = JSObject()
+                    ret.put("translatedText", out.trim())
+                    ret.put("latencyMs", translateDoneMs - startedAt)
+                    ret.put("translateDoneMs", translateDoneMs)
+                    loadedModelId?.let { ret.put("modelId", it) }
+                    ret.put("runtime", runtime)
+                    call.resolve(ret)
+                } catch (e: Exception) {
+                    call.reject("On-device translation failed: ${e.message}", e)
+                }
+            }
+        }
+    }
+
+    @PluginMethod
+    fun upsertUserSlang(call: PluginCall) {
+        val sinhala = call.getString("sinhala")?.trim().orEmpty()
+        val singlish = call.getString("singlish")?.trim().orEmpty()
+        val variants = call.getString("variants")?.trim().orEmpty()
+        val english = call.getString("english")?.trim().orEmpty()
+        val register = call.getString("register")?.trim()?.ifEmpty { "casual" } ?: "casual"
+        val slangContext = call.getString("context")?.trim().orEmpty()
+        val id = call.getString("id")?.trim()?.ifEmpty { null }
+            ?: "usr_${UUID.randomUUID().toString().replace("-", "").take(12)}"
+
+        if (english.isEmpty() || (sinhala.isEmpty() && singlish.isEmpty())) {
+            call.reject("english and at least one of sinhala or singlish are required.")
+            return
+        }
+
+        ioExecutor.execute {
             try {
-                val startedAt = System.currentTimeMillis()
-                val out = backend.translate(text, sourceLang, targetLang, register, contextPrompt)
+                val store = slangStore ?: ColomboSlangFtsStore(context).also { slangStore = it }
+                val record = store.upsertUserSlang(
+                    id = id,
+                    sinhala = sinhala,
+                    singlish = singlish,
+                    variants = variants,
+                    english = english,
+                    register = register,
+                    context = slangContext
+                )
                 val ret = JSObject()
-                ret.put("translatedText", out.trim())
-                ret.put("latencyMs", System.currentTimeMillis() - startedAt)
-                loadedModelId?.let { ret.put("modelId", it) }
-                ret.put("runtime", runtime)
+                ret.put("entry", record.toJSObject())
                 call.resolve(ret)
             } catch (e: Exception) {
-                call.reject("On-device translation failed: ${e.message}", e)
+                call.reject("Failed to save user slang entry: ${e.message}", e)
+            }
+        }
+    }
+
+    @PluginMethod
+    fun searchUserSlang(call: PluginCall) {
+        val query = call.getString("query")?.trim().orEmpty()
+        val limit = (call.getInt("limit") ?: 10).coerceIn(1, 50)
+        val includeBuiltIn = call.getBoolean("includeBuiltIn") ?: false
+
+        ioExecutor.execute {
+            try {
+                val store = slangStore ?: ColomboSlangFtsStore(context).also { slangStore = it }
+                val hits = when {
+                    query.isEmpty() -> store.listUserSlang(limit)
+                    includeBuiltIn -> store.searchCombinedSlang(query, limit)
+                    else -> store.searchUserSlangFts(query, limit)
+                }
+                val arr = JSArray()
+                for (hit in hits) {
+                    arr.put(hit.toJSObject())
+                }
+                val ret = JSObject()
+                ret.put("entries", arr)
+                call.resolve(ret)
+            } catch (e: Exception) {
+                call.reject("Failed to search user slang: ${e.message}", e)
+            }
+        }
+    }
+
+    @PluginMethod
+    fun listUserSlang(call: PluginCall) {
+        val limit = (call.getInt("limit") ?: 200).coerceIn(1, 1000)
+        ioExecutor.execute {
+            try {
+                val store = slangStore ?: ColomboSlangFtsStore(context).also { slangStore = it }
+                val entries = store.listUserSlang(limit)
+                val arr = JSArray()
+                for (entry in entries) {
+                    arr.put(entry.toJSObject())
+                }
+                val ret = JSObject()
+                ret.put("entries", arr)
+                call.resolve(ret)
+            } catch (e: Exception) {
+                call.reject("Failed to list user slang: ${e.message}", e)
+            }
+        }
+    }
+
+    @PluginMethod
+    fun deleteUserSlang(call: PluginCall) {
+        val id = call.getString("id")?.trim()
+        if (id.isNullOrEmpty()) {
+            call.reject("id is required.")
+            return
+        }
+        ioExecutor.execute {
+            try {
+                val store = slangStore ?: ColomboSlangFtsStore(context).also { slangStore = it }
+                val deleted = store.deleteUserSlang(id)
+                val ret = JSObject()
+                ret.put("deleted", deleted)
+                call.resolve(ret)
+            } catch (e: Exception) {
+                call.reject("Failed to delete user slang entry: ${e.message}", e)
             }
         }
     }
@@ -538,7 +700,9 @@ class SinhalineOfflineTranslatePlugin : Plugin() {
     fun onTrimMemory(level: Int) {
         if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
             inferenceExecutor.execute {
+                liteRtBackend?.onTrimMemory(level)
                 unloadLocked()
+                OfflineModelCoordinator.markTranslateUnloaded()
             }
         }
     }
@@ -599,9 +763,19 @@ class SinhalineOfflineTranslatePlugin : Plugin() {
 
     override fun handleOnDestroy() {
         downloadCancelled.set(true)
-        inferenceExecutor.execute { unloadLocked() }
+        OfflineModelCoordinator.registerTranslateUnloader(null)
+        inferenceExecutor.execute {
+            unloadLocked()
+            OfflineModelCoordinator.markTranslateUnloaded()
+        }
         inferenceExecutor.shutdown()
         ioExecutor.shutdown()
+        try {
+            slangStore?.close()
+        } catch (_: Exception) {
+            // ignore
+        }
+        slangStore = null
         super.handleOnDestroy()
     }
 

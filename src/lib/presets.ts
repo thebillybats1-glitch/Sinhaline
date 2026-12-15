@@ -1,4 +1,10 @@
-import type { PresetId, SuggestedReply } from "../../shared/types";
+import type {
+  DenoiserMode,
+  LiveScenarioId,
+  LiveScenarioPreset,
+  PresetId,
+  SuggestedReply
+} from "../../shared/types";
 
 export interface ConversationPreset {
   id: PresetId;
@@ -144,4 +150,82 @@ export const CONVERSATION_PRESETS: readonly ConversationPreset[] = [
 export function getPresetById(id?: PresetId): ConversationPreset | undefined {
   if (!id) return undefined;
   return CONVERSATION_PRESETS.find((preset) => preset.id === id);
+}
+
+export const DEFAULT_LIVE_SCENARIO: LiveScenarioId = "cafeteria";
+
+export const LIVE_SCENARIO_PRESETS: readonly LiveScenarioPreset[] = [
+  {
+    id: "cafeteria",
+    label: "Cafeteria / Group",
+    shortLabel: "Cafeteria",
+    description:
+      "DeepFilterNet3 on, fast 300 ms turn cutoffs, and online clustering for up to 6 speakers in noisy rooms.",
+    denoiserMode: "on",
+    minSilenceMs: 300,
+    minSpeechMs: 320,
+    maxSegmentMs: 12_000,
+    preSpeechMs: 400,
+    maxSpeakers: 6,
+    clusterThreshold: 0.6
+  },
+  {
+    id: "quiet_1on1",
+    label: "Quiet 1-on-1",
+    shortLabel: "1-on-1",
+    description:
+      "Denoiser off for natural fidelity, 700 ms pause tolerance, and 2-speaker clustering.",
+    denoiserMode: "off",
+    minSilenceMs: 700,
+    minSpeechMs: 350,
+    maxSegmentMs: 15_000,
+    preSpeechMs: 400,
+    maxSpeakers: 2,
+    clusterThreshold: 0.55
+  },
+  {
+    id: "lecture",
+    label: "Lecture / Monologue",
+    shortLabel: "Lecture",
+    description:
+      "Light denoising, 900 ms pause tolerance for longer sentences, and single-speaker tracking.",
+    denoiserMode: "light",
+    minSilenceMs: 900,
+    minSpeechMs: 400,
+    maxSegmentMs: 15_000,
+    preSpeechMs: 400,
+    maxSpeakers: 1,
+    clusterThreshold: 0.5
+  }
+];
+
+export function isLiveScenarioId(value: unknown): value is LiveScenarioId {
+  return value === "cafeteria" || value === "quiet_1on1" || value === "lecture";
+}
+
+export function getLiveScenarioPreset(id?: string): LiveScenarioPreset {
+  if (id) {
+    const match = LIVE_SCENARIO_PRESETS.find((preset) => preset.id === id);
+    if (match) return match;
+  }
+  return LIVE_SCENARIO_PRESETS[0]!;
+}
+
+export interface NativeScenarioSyncOptions {
+  scenario: LiveScenarioId;
+  denoiserMode: DenoiserMode;
+  minSilenceMs: number;
+  maxSpeakers: number;
+  clusterThreshold: number;
+}
+
+export function toNativeScenarioOptions(id?: string): NativeScenarioSyncOptions {
+  const preset = getLiveScenarioPreset(id);
+  return {
+    scenario: preset.id,
+    denoiserMode: preset.denoiserMode,
+    minSilenceMs: preset.minSilenceMs,
+    maxSpeakers: preset.maxSpeakers,
+    clusterThreshold: preset.clusterThreshold
+  };
 }

@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { BookOpen, Search, X } from "lucide-react";
+import { BookOpen, Plus, Search, Trash2, X } from "lucide-react";
 import {
   COLOMBO_SLANG_CORPUS,
   type ColomboSlangEntry
@@ -10,7 +10,7 @@ import {
   type OfflinePhraseEntry,
   type PhraseCategory
 } from "../../lib/llm/offline/offline-phrasebook";
-import type { ReplyTone, SuggestedReply } from "../../shared/types";
+import type { ReplyTone, SuggestedReply, UserSlangEntry } from "../../shared/types";
 
 export type PhrasebookFilterCategory = "all" | Exclude<PhraseCategory, "numbers">;
 
@@ -147,6 +147,13 @@ export interface PhrasebookDrawerProps {
   showSinglish?: boolean;
   onClose: () => void;
   onSelectPhrase: (reply: SuggestedReply) => void;
+  userSlangEntries?: readonly UserSlangEntry[];
+  onAddUserSlang?: (entry: {
+    sinhala: string;
+    singlish: string;
+    english: string;
+  }) => Promise<void> | void;
+  onDeleteUserSlang?: (id: string) => Promise<void> | void;
 }
 
 export function PhrasebookDrawer({
@@ -154,11 +161,18 @@ export function PhrasebookDrawer({
   initialCategory = "all",
   showSinglish = true,
   onClose,
-  onSelectPhrase
+  onSelectPhrase,
+  userSlangEntries = [],
+  onAddUserSlang,
+  onDeleteUserSlang
 }: PhrasebookDrawerProps) {
   const [selectedCategory, setSelectedCategory] =
     useState<PhrasebookFilterCategory>(initialCategory);
   const [searchQuery, setSearchQuery] = useState("");
+  const [showAddSlang, setShowAddSlang] = useState(false);
+  const [newSinglish, setNewSinglish] = useState("");
+  const [newSinhala, setNewSinhala] = useState("");
+  const [newEnglish, setNewEnglish] = useState("");
 
   useEffect(() => {
     setSelectedCategory(initialCategory);
@@ -213,15 +227,82 @@ export function PhrasebookDrawer({
               </p>
             </div>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close phrasebook"
-            className="flex h-10 w-10 items-center justify-center rounded-[var(--radius-sm)] text-[var(--text-sec)] hover:bg-[var(--bg-card-2)]"
-          >
-            <X className="h-5 w-5" />
-          </button>
+          <div className="flex items-center gap-1">
+            {onAddUserSlang && (
+              <button
+                type="button"
+                onClick={() => setShowAddSlang((v) => !v)}
+                className="inline-flex h-8 items-center gap-1 rounded-[var(--radius-pill)] border border-[var(--border-strong)] bg-[var(--bg-card-2)] px-2.5 text-xs font-semibold text-[var(--text)] hover:bg-[var(--nav-active-bg)]"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                <span>Add Slang</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close phrasebook"
+              className="flex h-10 w-10 items-center justify-center rounded-[var(--radius-sm)] text-[var(--text-sec)] hover:bg-[var(--bg-card-2)]"
+            >
+              <X className="h-5 w-5" />
+            </button>
+          </div>
         </div>
+
+        {showAddSlang && onAddUserSlang && (
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              if (!newEnglish.trim() || (!newSinhala.trim() && !newSinglish.trim())) return;
+              await onAddUserSlang({
+                sinhala: newSinhala.trim(),
+                singlish: newSinglish.trim(),
+                english: newEnglish.trim()
+              });
+              setNewSinhala("");
+              setNewSinglish("");
+              setNewEnglish("");
+              setShowAddSlang(false);
+            }}
+            className="space-y-2 border-b border-[var(--border)] bg-[var(--bg-card-2)] px-4 py-3"
+          >
+            <div className="grid grid-cols-2 gap-2">
+              <input
+                type="text"
+                value={newSinglish}
+                onChange={(e) => setNewSinglish(e.target.value)}
+                placeholder="Singlish (e.g. shape)"
+                aria-label="Custom slang Singlish"
+                className="min-h-9 rounded-[var(--radius-xs)] border border-[var(--border-strong)] bg-[var(--bg-card)] px-2.5 text-xs text-[var(--text)]"
+              />
+              <input
+                type="text"
+                value={newSinhala}
+                onChange={(e) => setNewSinhala(e.target.value)}
+                placeholder="Sinhala (optional)"
+                aria-label="Custom slang Sinhala"
+                className="font-sinhala min-h-9 rounded-[var(--radius-xs)] border border-[var(--border-strong)] bg-[var(--bg-card)] px-2.5 text-xs text-[var(--text)]"
+              />
+            </div>
+            <div className="flex gap-2">
+              <input
+                type="text"
+                value={newEnglish}
+                onChange={(e) => setNewEnglish(e.target.value)}
+                placeholder="English meaning"
+                aria-label="Custom slang English meaning"
+                className="min-h-9 flex-1 rounded-[var(--radius-xs)] border border-[var(--border-strong)] bg-[var(--bg-card)] px-2.5 text-xs text-[var(--text)]"
+              />
+              <button
+                type="submit"
+                disabled={!newEnglish.trim() || (!newSinhala.trim() && !newSinglish.trim())}
+                className="min-h-9 rounded-[var(--radius-pill)] bg-[var(--cta-bg)] px-3.5 text-xs font-semibold text-[var(--cta-text)] disabled:opacity-50"
+              >
+                Save
+              </button>
+            </div>
+          </form>
+        )}
 
         {/* Search + Category Chips */}
         <div className="space-y-2.5 border-b border-[var(--border)] px-4 py-3">
@@ -276,6 +357,55 @@ export function PhrasebookDrawer({
 
         {/* Phrase List */}
         <div className="flex-1 space-y-2 overflow-y-auto px-4 py-3 pb-[max(1.25rem,env(safe-area-inset-bottom))]">
+          {userSlangEntries.length > 0 && selectedCategory === "all" && !searchQuery && (
+            <div className="space-y-1.5 pb-1">
+              <p className="text-[11px] font-semibold uppercase tracking-wide text-[var(--text-muted)]">
+                My Slang Memory ({userSlangEntries.length})
+              </p>
+              {userSlangEntries.map((item) => (
+                <div
+                  key={item.id}
+                  className="flex items-center justify-between gap-2 rounded-[var(--radius-md)] border border-[var(--border-strong)] bg-[var(--bg-card)] p-2.5"
+                >
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onSelectPhrase({
+                        english: item.english,
+                        sinhala: item.sinhala || item.singlish,
+                        singlish: item.singlish || item.sinhala,
+                        tone: item.register === "casual" ? "casual" : "polite"
+                      });
+                      onClose();
+                    }}
+                    className="flex-1 text-left"
+                  >
+                    <p className="text-sm font-semibold text-[var(--text)]">
+                      {item.english}
+                    </p>
+                    <p className="font-sinhala text-sm text-[var(--accent-primary)]">
+                      {item.sinhala || item.singlish}
+                    </p>
+                    {showSinglish && item.singlish && (
+                      <p className="text-xs italic text-[var(--text-sec)]">
+                        {item.singlish}
+                      </p>
+                    )}
+                  </button>
+                  {onDeleteUserSlang && (
+                    <button
+                      type="button"
+                      onClick={() => void onDeleteUserSlang(item.id)}
+                      aria-label={`Delete custom slang ${item.singlish || item.sinhala}`}
+                      className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[var(--radius-xs)] text-[var(--text-muted)] hover:bg-[var(--bg-card-2)] hover:text-[var(--accent-alert)]"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
           {filteredEntries.length === 0 ? (
             <div className="rounded-[var(--radius-md)] border border-dashed border-[var(--border-strong)] bg-[var(--bg-card)] p-6 text-center">
               <p className="text-sm font-medium text-[var(--text)]">

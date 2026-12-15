@@ -1,9 +1,11 @@
 import type {
   HistoryTurn,
   TranscribeResponse,
-  TranslateAndSuggestResponse
+  TranslateAndSuggestResponse,
+  UtteranceLatencyTelemetry
 } from "../../shared/types";
 import type { LiveAudioSegment } from "./live-audio";
+import { buildUtteranceLatencyTelemetry } from "./native-live-audio";
 
 /**
  * Transport abstraction for Live Listen.
@@ -37,6 +39,11 @@ export interface LiveQueueCallbacks {
   removeTurn: (turnId: string) => void;
   markTurnError: (turnId: string, message: string) => void;
   onPendingCountChange?: (count: number) => void;
+  onLatencyTelemetry?: (
+    turnId: string,
+    telemetry: UtteranceLatencyTelemetry,
+    clipId?: string
+  ) => void;
   onAuthError?: (message: string) => void;
   onNonFatalError?: (message: string) => void;
 }
@@ -44,16 +51,24 @@ export interface LiveQueueCallbacks {
 export interface LiveQueueOptions {
   maxPending?: number;
   maxConcurrentStt?: number;
+  /**
+   * When true (offline-first Galaxy S24 mode), strictly serializes STT (`whisper.cpp`)
+   * and Translation (`LiteRtLmTranslateBackend`) so both heavy models never contend
+   * for peak RAM simultaneously.
+   */
+  serializeSttAndTranslate?: boolean;
   makeTurnId?: () => string;
   isAuthError?: (err: unknown) => boolean;
 }
 
 type SttOutcome =
-  | { ok: true; stt: TranscribeResponse }
+  | { ok: true; stt: TranscribeResponse; sttDoneMs: number }
   | { ok: false; err: unknown };
 
 interface QueuedTurn {
   id: string;
+  audioEndMs: number;
+  clipId?: string;
   sttResultPromise: Promise<SttOutcome>;
   cancelStt: () => void;
 }
@@ -105,6 +120,7 @@ export class LiveTurnQueue {
   private readonly callbacks: LiveQueueCallbacks;
   private readonly maxPending: number;
   private readonly maxConcurrentStt: number;
+  private readonly serializeSttAndTranslate: boolean;
   private readonly makeTurnId: () => string;
   private readonly isAuthError: (err: unknown) => boolean;
 
@@ -125,7 +141,10 @@ export class LiveTurnQueue {
     this.transport = transport;
     this.callbacks = callbacks;
     this.maxPending = options.maxPending ?? 4;
-    this.maxConcurrentStt = options.maxConcurrentStt ?? 2;
+    this.serializeSttAndTranslate = options.serializeSttAndTranslate ?? false;
+    this.maxConcurrentStt = this.serializeSttAndTranslate
+      ? 1
+      : (options.maxConcurrentStt ?? 2);
     this.makeTurnId = options.makeTurnId ?? defaultMakeId;
     this.isAuthError = options.isAuthError ?? defaultIsAuthError;
   }
@@ -152,6 +171,7 @@ export class LiveTurnQueue {
     }
 
     const id = this.makeTurnId();
+    const audioEndMs = segment.audioEndMs ?? Date.now();
     this.callbacks.createPlaceholderTurn({ id, audioMs: segment.durationMs });
 
     let settled = false;
@@ -167,7 +187,13 @@ export class LiveTurnQueue {
       resolveStt({ ok: false, err: new Error("Live Listen cancelled") });
     };
 
-    this.translateQueue.push({ id, sttResultPromise, cancelStt });
+    this.translateQueue.push({
+      id,
+      audioEndMs,
+      clipId: segment.clipId,
+      sttResultPromise,
+      cancelStt
+    });
     this.emitPendingCount();
 
     const startStt = () => {
@@ -184,7 +210,7 @@ export class LiveTurnQueue {
       void this.transport
         .transcribe(segment, controller?.signal)
         .then((stt) => {
-          resolveStt({ ok: true, stt });
+          resolveStt({ ok: true, stt, sttDoneMs: stt.sttDoneMs ?? Date.now() });
         })
         .catch((err: unknown) => {
           resolveStt({ ok: false, err });
@@ -194,11 +220,23 @@ export class LiveTurnQueue {
             this.inFlightControllers.delete(controller);
           }
           this.activeSttCount--;
-          this.pumpSttQueue();
+          if (!this.serializeSttAndTranslate) {
+            this.pumpSttQueue();
+          }
         });
     };
 
-    if (this.activeSttCount < this.maxConcurrentStt) {
+    if (
+      !this.serializeSttAndTranslate &&
+      this.activeSttCount < this.maxConcurrentStt
+    ) {
+      startStt();
+    } else if (
+      this.serializeSttAndTranslate &&
+      this.activeTurnId === null &&
+      this.activeSttCount === 0 &&
+      this.sttStartQueue.length === 0
+    ) {
       startStt();
     } else {
       this.sttStartQueue.push({ start: startStt, cancel: cancelStt });
@@ -271,6 +309,13 @@ export class LiveTurnQueue {
         const current = this.translateQueue.shift()!;
         this.activeTurnId = current.id;
         this.activeTurnCancel = current.cancelStt;
+        if (
+          this.serializeSttAndTranslate &&
+          this.activeSttCount === 0 &&
+          this.sttStartQueue.length > 0
+        ) {
+          this.sttStartQueue.shift()?.start();
+        }
         const sttOutcome = await current.sttResultPromise;
 
         if (this.disposed) {
@@ -301,6 +346,7 @@ export class LiveTurnQueue {
         }
 
         const stt = sttOutcome.stt;
+        const sttDoneMs = sttOutcome.sttDoneMs;
         if (isNoiseOnlyTranscript(stt.text)) {
           this.safeCallback(() => this.callbacks.removeTurn(current.id), "removeTurn");
           this.activeTurnId = null;
@@ -311,11 +357,26 @@ export class LiveTurnQueue {
 
         const cleanedStt: TranscribeResponse = {
           ...stt,
-          text: stt.text.trim()
+          text: stt.text.trim(),
+          sttDoneMs
         };
         this.safeCallback(
           () => this.callbacks.updateTurnTranscribed(current.id, cleanedStt),
           "updateTurnTranscribed"
+        );
+        this.safeCallback(
+          () =>
+            this.callbacks.onLatencyTelemetry?.(
+              current.id,
+              buildUtteranceLatencyTelemetry({
+                audioEndMs: current.audioEndMs,
+                sttDoneMs,
+                sttLatencyMs: cleanedStt.latencyMs,
+                sttEngine: cleanedStt.engine
+              }),
+              current.clipId
+            ),
+          "onLatencyTelemetry"
         );
 
         const translateController =
@@ -333,11 +394,37 @@ export class LiveTurnQueue {
             conversationNote,
             signal: translateController?.signal
           });
+          const translateDoneMs = translated.translateDoneMs ?? Date.now();
 
           if (this.disposed) return;
           this.safeCallback(
-            () => this.callbacks.updateTurnTranslated(current.id, translated),
+            () =>
+              this.callbacks.updateTurnTranslated(current.id, {
+                ...translated,
+                translateDoneMs
+              }),
             "updateTurnTranslated"
+          );
+          const translationEngine =
+            "translationEngine" in translated &&
+            typeof (translated as { translationEngine?: unknown }).translationEngine === "string"
+              ? (translated as { translationEngine: string }).translationEngine
+              : undefined;
+          this.safeCallback(
+            () =>
+              this.callbacks.onLatencyTelemetry?.(
+                current.id,
+                buildUtteranceLatencyTelemetry({
+                  audioEndMs: current.audioEndMs,
+                  sttDoneMs,
+                  translateDoneMs,
+                  sttLatencyMs: cleanedStt.latencyMs,
+                  sttEngine: cleanedStt.engine,
+                  translationEngine
+                }),
+                current.clipId
+              ),
+            "onLatencyTelemetry"
           );
         } catch (err) {
           if (this.disposed) return;

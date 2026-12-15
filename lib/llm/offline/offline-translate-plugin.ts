@@ -1,4 +1,5 @@
 import { registerPlugin, type PluginListenerHandle } from "@capacitor/core";
+import type { ReplyRegister, UserSlangEntry } from "../../../shared/types.js";
 import type { OfflineModelRuntime } from "../../stt/offline-manifest.js";
 import type {
   DeleteModelOptions,
@@ -40,8 +41,25 @@ export interface NativeTranslateOptions {
 export interface NativeTranslateResult {
   translatedText: string;
   latencyMs: number;
+  translateDoneMs?: number;
   modelId?: string;
   runtime?: OfflineTranslateRuntime;
+}
+
+export interface UpsertUserSlangOptions {
+  id?: string;
+  sinhala?: string;
+  singlish?: string;
+  variants?: string;
+  english: string;
+  register?: ReplyRegister;
+  context?: string;
+}
+
+export interface SearchUserSlangOptions {
+  query: string;
+  limit?: number;
+  includeBuiltIn?: boolean;
 }
 
 export interface SinhalineOfflineTranslatePlugin {
@@ -54,6 +72,10 @@ export interface SinhalineOfflineTranslatePlugin {
   loadModel(options?: LoadModelOptions & { runtime?: OfflineTranslateRuntime }): Promise<LoadModelResult>;
   unloadModel(): Promise<{ unloaded: boolean }>;
   translate(options: NativeTranslateOptions): Promise<NativeTranslateResult>;
+  upsertUserSlang?(options: UpsertUserSlangOptions): Promise<{ entry: UserSlangEntry }>;
+  searchUserSlang?(options: SearchUserSlangOptions): Promise<{ entries: UserSlangEntry[] }>;
+  listUserSlang?(options?: { limit?: number }): Promise<{ entries: UserSlangEntry[] }>;
+  deleteUserSlang?(options: { id: string }): Promise<{ deleted: boolean }>;
   addListener(
     eventName: "downloadProgress",
     listenerFunc: (event: ModelDownloadProgressEvent) => void
@@ -62,6 +84,8 @@ export interface SinhalineOfflineTranslatePlugin {
 
 const WEB_UNSUPPORTED_ERROR =
   "On-device neural translation models (NLLB-200 / GGUF / LiteRT-LM) run inside the Sinhaline Capacitor Android app. Rule-based Singlish & phrasebook fallback remains active on web.";
+
+const webUserSlangStore = new Map<string, UserSlangEntry>();
 
 const webFallbackPlugin: SinhalineOfflineTranslatePlugin = {
   async getStatus(): Promise<OfflineTranslateStatusResult> {
@@ -101,6 +125,49 @@ const webFallbackPlugin: SinhalineOfflineTranslatePlugin = {
   },
   async translate() {
     throw new Error(WEB_UNSUPPORTED_ERROR);
+  },
+  async upsertUserSlang(options: UpsertUserSlangOptions) {
+    const id = options.id?.trim() || `usr_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+    const entry: UserSlangEntry = {
+      id,
+      sinhala: (options.sinhala ?? "").trim(),
+      singlish: (options.singlish ?? "").trim(),
+      variants: (options.variants ?? "").trim(),
+      english: options.english.trim(),
+      register: options.register ?? "casual",
+      context: (options.context ?? "").trim(),
+      source: "user-slang",
+      score: 1.5,
+      updatedAt: Date.now()
+    };
+    webUserSlangStore.set(id, entry);
+    return { entry };
+  },
+  async searchUserSlang(options: SearchUserSlangOptions) {
+    const q = options.query.trim().toLowerCase();
+    const limit = Math.max(1, options.limit ?? 10);
+    const all = Array.from(webUserSlangStore.values()).sort(
+      (a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0)
+    );
+    if (!q) {
+      return { entries: all.slice(0, limit) };
+    }
+    const tokens = q.split(/\s+/).filter(Boolean);
+    const hits = all.filter((entry) => {
+      const hay = `${entry.sinhala} ${entry.singlish} ${entry.variants} ${entry.english} ${entry.context}`.toLowerCase();
+      return tokens.some((tok) => hay.includes(tok));
+    });
+    return { entries: hits.slice(0, limit) };
+  },
+  async listUserSlang(options?: { limit?: number }) {
+    const limit = Math.max(1, options?.limit ?? 200);
+    const all = Array.from(webUserSlangStore.values()).sort(
+      (a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0)
+    );
+    return { entries: all.slice(0, limit) };
+  },
+  async deleteUserSlang(options: { id: string }) {
+    return { deleted: webUserSlangStore.delete(options.id.trim()) };
   },
   async addListener() {
     return {

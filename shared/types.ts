@@ -13,9 +13,35 @@ export type PresetId =
   | "shop"
   | "directions";
 
+export interface UtteranceLatencyTelemetry {
+  audio_end_ms: number;
+  stt_done_ms?: number;
+  translate_done_ms?: number;
+  stt_latency_ms?: number;
+  translate_latency_ms?: number;
+  total_e2e_ms?: number;
+  stt_engine?: string;
+  translation_engine?: string;
+}
+
+export interface UserSlangEntry {
+  id: string;
+  sinhala: string;
+  singlish: string;
+  variants: string;
+  english: string;
+  register: ReplyRegister;
+  context: string;
+  source: "user-slang" | "colombo-slang";
+  score?: number;
+  updatedAt?: number;
+}
+
 export interface Turn {
   id: string;
   speaker: Speaker;
+  speakerLabel?: string;
+  clipId?: string;
   createdAt: string;
   audioMs?: number;
   sinhalaText: string;
@@ -24,6 +50,7 @@ export interface Turn {
   sttEngine?: string;
   sttConfidence?: number;
   translationEngine?: string;
+  latencyTelemetry?: UtteranceLatencyTelemetry;
   fallbackFrom?: string;
   fallbackReason?: string;
   isUncertain?: boolean;
@@ -56,6 +83,7 @@ export interface SuggestedReply {
 
 export interface HistoryTurn {
   speaker: Speaker;
+  speakerLabel?: string;
   sinhalaText: string;
   englishText: string;
 }
@@ -74,6 +102,7 @@ export interface TranscribeResponse {
   confidence?: number;
   engine: string;
   latencyMs: number;
+  sttDoneMs?: number;
   fallbackFrom?: string;
   fallbackReason?: string;
 }
@@ -90,6 +119,7 @@ export interface TranslateAndSuggestResponse {
   isUncertain: boolean;
   uncertaintyNote?: string;
   suggestedReplies: SuggestedReply[];
+  translateDoneMs?: number;
 }
 
 export interface ToSinhalaResponse {
@@ -110,6 +140,24 @@ export type ConnectivityMode = "auto" | "online" | "offline";
 
 export type ThemeMode = "system" | "light" | "dark";
 
+export type LiveScenarioId = "cafeteria" | "quiet_1on1" | "lecture";
+
+export type DenoiserMode = "off" | "light" | "on";
+
+export interface LiveScenarioPreset {
+  id: LiveScenarioId;
+  label: string;
+  shortLabel: string;
+  description: string;
+  denoiserMode: DenoiserMode;
+  minSilenceMs: number;
+  minSpeechMs: number;
+  maxSegmentMs: number;
+  preSpeechMs: number;
+  maxSpeakers: number;
+  clusterThreshold: number;
+}
+
 export interface AppSettings {
   sttEngine: string;
   showSinglish: boolean;
@@ -120,4 +168,5 @@ export interface AppSettings {
   apiBaseUrl: string;
   connectivityMode: ConnectivityMode;
   themeMode: ThemeMode;
+  liveScenario: LiveScenarioId;
 }

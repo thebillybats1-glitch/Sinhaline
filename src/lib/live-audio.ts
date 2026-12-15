@@ -18,6 +18,9 @@ export interface LiveAudioSegment {
   durationMs: number;
   speechMs: number;
   reason: SegmentEmitReason;
+  audioEndMs?: number;
+  clipId?: string;
+  speakerLabel?: string;
 }
 
 export interface LiveAudioTelemetry {

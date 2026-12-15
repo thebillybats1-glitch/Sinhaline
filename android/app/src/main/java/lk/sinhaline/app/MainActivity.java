@@ -7,6 +7,7 @@ import androidx.activity.EdgeToEdge;
 import androidx.activity.SystemBarStyle;
 import com.getcapacitor.BridgeActivity;
 import com.getcapacitor.PluginHandle;
+import lk.sinhaline.app.live.LiveAudioDiarizerPlugin;
 import lk.sinhaline.app.stt.SinhalineOfflineSttPlugin;
 import lk.sinhaline.app.translate.SinhalineOfflineTranslatePlugin;
 import lk.sinhaline.app.tts.SinhalineTtsPlugin;
@@ -38,6 +39,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(SinhalineOfflineSttPlugin.class);
         registerPlugin(SinhalineOfflineTranslatePlugin.class);
         registerPlugin(SinhalineTtsPlugin.class);
+        registerPlugin(LiveAudioDiarizerPlugin.class);
         super.onCreate(savedInstanceState);
         syncSystemBars();
     }
@@ -49,6 +51,7 @@ public class MainActivity extends BridgeActivity {
     }
 
     private void forwardTrimMemory(int level) {
+        OfflineModelCoordinator.INSTANCE.onTrimMemory(level);
         if (getBridge() == null) {
             return;
         }
@@ -59,6 +62,10 @@ public class MainActivity extends BridgeActivity {
         PluginHandle translateHandle = getBridge().getPlugin("SinhalineOfflineTranslate");
         if (translateHandle != null && translateHandle.getInstance() instanceof SinhalineOfflineTranslatePlugin translatePlugin) {
             translatePlugin.onTrimMemory(level);
+        }
+        PluginHandle liveHandle = getBridge().getPlugin("LiveAudioDiarizer");
+        if (liveHandle != null && liveHandle.getInstance() instanceof LiveAudioDiarizerPlugin livePlugin) {
+            livePlugin.onTrimMemory(level);
         }
     }
 

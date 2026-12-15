@@ -1,5 +1,15 @@
 import React, { useEffect, useState } from "react";
-import { AlertTriangle, Mic, RefreshCw, Volume2, VolumeX, X } from "lucide-react";
+import {
+  AlertTriangle,
+  BookmarkPlus,
+  CheckCircle2,
+  Mic,
+  Play,
+  RefreshCw,
+  Volume2,
+  VolumeX,
+  X
+} from "lucide-react";
 import type { Turn } from "../../shared/types";
 import {
   speakSinhala,
@@ -14,6 +24,13 @@ interface TurnDetailSheetProps {
   onClose: () => void;
   onSaveAndRetranslate: (turnId: string, editedSinhala: string) => Promise<void>;
   onStartRerecord: (turnId: string) => void;
+  onVerifyClip?: (turn: Turn) => Promise<void> | void;
+  onPlayRawClip?: (clipId: string) => Promise<void> | void;
+  onSaveAsUserSlang?: (entry: {
+    sinhala: string;
+    singlish: string;
+    english: string;
+  }) => Promise<void> | void;
 }
 
 export function TurnDetailSheet({
@@ -22,11 +39,15 @@ export function TurnDetailSheet({
   errorMessage,
   onClose,
   onSaveAndRetranslate,
-  onStartRerecord
+  onStartRerecord,
+  onVerifyClip,
+  onPlayRawClip,
+  onSaveAsUserSlang
 }: TurnDetailSheetProps) {
   const [editedSinhala, setEditedSinhala] = useState(turn.sinhalaText);
   const [isSpeaking, setIsSpeaking] = useState(false);
   const [ttsNotice, setTtsNotice] = useState<string | null>(null);
+  const [actionNotice, setActionNotice] = useState<string | null>(null);
 
   useEffect(() => {
     setEditedSinhala(turn.sinhalaText);
@@ -85,10 +106,15 @@ export function TurnDetailSheet({
               Turn Details
             </h2>
             <p className="text-xs text-[var(--text-sec)]">
-              {turn.speaker === "them" ? "Incoming speech" : "Your reply"}
+              {turn.speaker === "them"
+                ? turn.speakerLabel || "Incoming speech"
+                : "Your reply"}
               {turn.sttEngine ? ` · Engine: ${turn.sttEngine}` : ""}
               {typeof turn.sttConfidence === "number"
                 ? ` · Confidence: ${Math.round(turn.sttConfidence * 100)}%`
+                : ""}
+              {turn.latencyTelemetry?.total_e2e_ms !== undefined
+                ? ` · E2E: ${turn.latencyTelemetry.total_e2e_ms}ms`
                 : ""}
             </p>
           </div>
@@ -202,24 +228,78 @@ export function TurnDetailSheet({
           )}
 
           {turn.speaker === "them" && (
-            <div className="flex gap-2 pt-1">
-              <button
-                type="submit"
-                disabled={busy || !editedSinhala.trim()}
-                className="inline-flex min-h-12 flex-1 items-center justify-center gap-2 rounded-[var(--radius-pill)] bg-[var(--cta-bg)] px-4 text-sm font-semibold text-[var(--cta-text)] hover:bg-[var(--cta-hover)] disabled:opacity-50"
-              >
-                <RefreshCw className={`h-4 w-4 ${busy ? "animate-spin" : ""}`} />
-                <span>Edit & Re-translate</span>
-              </button>
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => onStartRerecord(turn.id)}
-                className="inline-flex min-h-12 items-center justify-center gap-2 rounded-[var(--radius-pill)] border border-[var(--border-strong)] bg-[var(--bg-card)] px-4 text-sm font-semibold text-[var(--text)] hover:bg-[var(--bg-card-2)] disabled:opacity-50"
-              >
-                <Mic className="h-4 w-4" />
-                <span>Re-record</span>
-              </button>
+            <div className="space-y-2 pt-1">
+              {(onPlayRawClip || onVerifyClip || onSaveAsUserSlang) && (
+                <div className="flex flex-wrap gap-1.5">
+                  {turn.clipId && onPlayRawClip && (
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => void onPlayRawClip(turn.clipId!)}
+                      className="inline-flex min-h-9 items-center gap-1.5 rounded-[var(--radius-pill)] border border-[var(--border-strong)] bg-[var(--bg-card-2)] px-3 text-xs font-semibold text-[var(--text)] hover:bg-[var(--nav-active-bg)] disabled:opacity-50"
+                    >
+                      <Play className="h-3.5 w-3.5" />
+                      <span>Play Raw WAV</span>
+                    </button>
+                  )}
+                  {onVerifyClip && (
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={async () => {
+                        await onVerifyClip(turn);
+                        setActionNotice("Clip marked verified for fine-tune export.");
+                      }}
+                      className="inline-flex min-h-9 items-center gap-1.5 rounded-[var(--radius-pill)] border border-[var(--border-strong)] bg-[var(--bg-card-2)] px-3 text-xs font-semibold text-[var(--accent-primary)] hover:bg-[var(--nav-active-bg)] disabled:opacity-50"
+                    >
+                      <CheckCircle2 className="h-3.5 w-3.5" />
+                      <span>Verify Clip</span>
+                    </button>
+                  )}
+                  {onSaveAsUserSlang && turn.englishText.trim() && (
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={async () => {
+                        await onSaveAsUserSlang({
+                          sinhala: editedSinhala.trim() || turn.sinhalaText,
+                          singlish: turn.singlishText ?? "",
+                          english: turn.englishText.trim()
+                        });
+                        setActionNotice("Saved to personal slang memory.");
+                      }}
+                      className="inline-flex min-h-9 items-center gap-1.5 rounded-[var(--radius-pill)] border border-[var(--border-strong)] bg-[var(--bg-card-2)] px-3 text-xs font-semibold text-[var(--text)] hover:bg-[var(--nav-active-bg)] disabled:opacity-50"
+                    >
+                      <BookmarkPlus className="h-3.5 w-3.5" />
+                      <span>Save Slang</span>
+                    </button>
+                  )}
+                </div>
+              )}
+              {actionNotice && (
+                <p className="rounded-[var(--radius-sm)] border border-[var(--border)] bg-[var(--bg-card-2)] px-3 py-1.5 text-xs text-[var(--accent-primary)]">
+                  {actionNotice}
+                </p>
+              )}
+              <div className="flex gap-2">
+                <button
+                  type="submit"
+                  disabled={busy || !editedSinhala.trim()}
+                  className="inline-flex min-h-12 flex-1 items-center justify-center gap-2 rounded-[var(--radius-pill)] bg-[var(--cta-bg)] px-4 text-sm font-semibold text-[var(--cta-text)] hover:bg-[var(--cta-hover)] disabled:opacity-50"
+                >
+                  <RefreshCw className={`h-4 w-4 ${busy ? "animate-spin" : ""}`} />
+                  <span>Edit & Re-translate</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => onStartRerecord(turn.id)}
+                  className="inline-flex min-h-12 items-center justify-center gap-2 rounded-[var(--radius-pill)] border border-[var(--border-strong)] bg-[var(--bg-card)] px-4 text-sm font-semibold text-[var(--text)] hover:bg-[var(--bg-card-2)] disabled:opacity-50"
+                >
+                  <Mic className="h-4 w-4" />
+                  <span>Re-record</span>
+                </button>
+              </div>
             </div>
           )}
         </form>

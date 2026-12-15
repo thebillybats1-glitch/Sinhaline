@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   AudioLines,
   BookOpen,
+  Download,
   History,
   Keyboard,
   Languages,
@@ -22,6 +23,7 @@ import type {
   AppSettings,
   Conversation,
   InputMode,
+  LiveScenarioId,
   PresetId,
   SuggestedReply,
   Turn,
@@ -31,7 +33,7 @@ import type { AppErrorState, LiveListenState } from "../App";
 import { startAudioRecording, type ActiveRecording } from "../lib/audio";
 import { triggerHaptic } from "../lib/haptics";
 import type { EffectiveRoute } from "../lib/hybrid-client";
-import { CONVERSATION_PRESETS } from "../lib/presets";
+import { CONVERSATION_PRESETS, LIVE_SCENARIO_PRESETS } from "../lib/presets";
 import { VAD_SENSITIVITY_PRESETS } from "../lib/vad";
 import { SinhalineLogo } from "./SinhalineLogo";
 
@@ -70,6 +72,9 @@ interface ConversationScreenProps {
   onStopLiveListen: () => void;
   onToggleLivePause: () => void;
   onChangeVadSensitivity: (sensitivity: VadSensitivity) => void;
+  onChangeLiveScenario?: (scenario: LiveScenarioId) => void;
+  onCatchLast15s?: () => Promise<void> | void;
+  onExportFineTunePack?: () => Promise<void> | void;
 }
 
 const SENSITIVITY_OPTIONS: readonly VadSensitivity[] = ["quiet", "balanced", "noisy"];
@@ -114,7 +119,10 @@ export function ConversationScreen({
   onStartLiveListen,
   onStopLiveListen,
   onToggleLivePause,
-  onChangeVadSensitivity
+  onChangeVadSensitivity,
+  onChangeLiveScenario,
+  onCatchLast15s,
+  onExportFineTunePack
 }: ConversationScreenProps) {
   const [isRecording, setIsRecording] = useState(false);
   const [elapsedSec, setElapsedSec] = useState(0);
@@ -803,6 +811,59 @@ export function ConversationScreen({
                 </span>
               </span>
             </div>
+
+            {(onChangeLiveScenario || (liveState.active && onCatchLast15s) || onExportFineTunePack) && (
+              <div className="flex flex-wrap items-center justify-between gap-1.5">
+                {onChangeLiveScenario && (
+                  <div
+                    className="inline-flex items-center gap-1 rounded-[var(--radius-pill)] border border-[var(--border)] bg-[var(--bg-card-2)] p-0.5"
+                    role="group"
+                    aria-label="Live listening scenario"
+                  >
+                    {LIVE_SCENARIO_PRESETS.map((preset) => {
+                      const active = settings.liveScenario === preset.id;
+                      return (
+                        <button
+                          key={preset.id}
+                          type="button"
+                          onClick={() => onChangeLiveScenario(preset.id)}
+                          className={`min-h-7 rounded-[var(--radius-pill)] px-2.5 text-[11px] font-medium transition ${
+                            active
+                              ? "bg-[var(--cta-bg)] text-[var(--cta-text)]"
+                              : "text-[var(--text-sec)] hover:text-[var(--text)]"
+                          }`}
+                        >
+                          {preset.shortLabel}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+
+                <div className="flex items-center gap-1.5">
+                  {liveState.active && onCatchLast15s && (
+                    <button
+                      type="button"
+                      onClick={() => void onCatchLast15s()}
+                      className="inline-flex min-h-7 items-center gap-1 rounded-[var(--radius-pill)] border border-[var(--border-strong)] bg-[var(--bg-card-2)] px-2.5 text-[11px] font-semibold text-[var(--accent-primary)] hover:bg-[var(--nav-active-bg)]"
+                    >
+                      <RotateCcw className="h-3 w-3" />
+                      <span>Catch 15s</span>
+                    </button>
+                  )}
+                  {onExportFineTunePack && (
+                    <button
+                      type="button"
+                      onClick={() => void onExportFineTunePack()}
+                      className="inline-flex min-h-7 items-center gap-1 rounded-[var(--radius-pill)] border border-[var(--border-strong)] bg-[var(--bg-card-2)] px-2.5 text-[11px] font-semibold text-[var(--text)] hover:bg-[var(--nav-active-bg)]"
+                    >
+                      <Download className="h-3 w-3" />
+                      <span>Export Pack</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
 
             {/* Live Listen Primary Action Bar (80px tall) */}
             {!liveState.active ? (

@@ -1,4 +1,8 @@
-import type { ReplyRegister } from "../../../shared/types.js";
+import type {
+  HistoryTurn,
+  ReplyRegister,
+  UserSlangEntry
+} from "../../../shared/types.js";
 import {
   createDefaultManifest,
   getActiveModel,
@@ -20,8 +24,20 @@ import {
   SinhalineOfflineTranslate,
   type OfflineTranslateRuntime,
   type OfflineTranslateStatusResult,
-  type SinhalineOfflineTranslatePlugin
+  type SearchUserSlangOptions,
+  type SinhalineOfflineTranslatePlugin,
+  type UpsertUserSlangOptions
 } from "./offline-translate-plugin.js";
+import {
+  deleteUserSlangEntry,
+  formatCombinedSlangHintsForPrompt,
+  formatSpeakerContextPrompt,
+  hydrateUserSlangEntries,
+  listUserSlangEntries,
+  searchCombinedSlang,
+  searchUserSlangEntries,
+  upsertUserSlangEntry
+} from "./colombo-slang.js";
 
 /**
  * Default pre-trained NLLB-200-distilled-600M quantized model slot in `filesDir/models/manifest.json`.
@@ -52,12 +68,12 @@ export const DEFAULT_GGUF_TRANSLATE_MODEL: OfflineModelEntry = {
 };
 
 export const DEFAULT_LITERT_LM_TRANSLATE_MODEL: OfflineModelEntry = {
-  id: "gemma-3-1b-litert-lm-int4",
+  id: "gemma-4-e2b-it-litertlm",
   kind: "translate",
   runtime: "litert-lm",
-  name: "Sinhaline LiteRT-LM Translator (INT4, SI↔EN)",
-  filename: "sinhaline-translate-int4.litertlm",
-  version: "litert-lm-int4",
+  name: "Gemma 4 E2B IT (LiteRT-LM CPU, SI↔EN)",
+  filename: "gemma-4-E2B-it.litertlm",
+  version: "gemma-4-e2b-it-cpu",
   quantization: "int4",
   language: "si-en"
 };
@@ -74,13 +90,31 @@ export interface OfflineModelTranslator {
   isReady(): Promise<boolean>;
   translateSiToEn(
     text: string,
-    opts?: { conversationNote?: string }
-  ): Promise<{ englishText: string; latencyMs: number; modelId?: string }>;
+    opts?: {
+      conversationNote?: string;
+      history?: HistoryTurn[];
+      slangHints?: string;
+    }
+  ): Promise<{
+    englishText: string;
+    latencyMs: number;
+    translateDoneMs?: number;
+    modelId?: string;
+  }>;
   translateEnToSi(
     text: string,
     register: ReplyRegister,
-    opts?: { conversationNote?: string }
-  ): Promise<{ sinhalaText: string; latencyMs: number; modelId?: string }>;
+    opts?: {
+      conversationNote?: string;
+      history?: HistoryTurn[];
+      slangHints?: string;
+    }
+  ): Promise<{
+    sinhalaText: string;
+    latencyMs: number;
+    translateDoneMs?: number;
+    modelId?: string;
+  }>;
 }
 
 export interface OfflineTranslateOverview {
@@ -257,17 +291,53 @@ export class CapacitorOfflineModelTranslator implements OfflineModelTranslator {
     return { model: overview.activeModel, runtime };
   }
 
+  private async buildContextPrompt(
+    text: string,
+    opts?: {
+      conversationNote?: string;
+      history?: HistoryTurn[];
+      slangHints?: string;
+    }
+  ): Promise<string | undefined> {
+    const parts: string[] = [];
+    const note = opts?.conversationNote?.trim();
+    if (note) {
+      parts.push(`Conversation Note: ${note}`);
+    }
+    const speakerCtx = formatSpeakerContextPrompt(opts?.history, 2);
+    if (speakerCtx) {
+      parts.push(speakerCtx);
+    }
+    const slangHints =
+      opts?.slangHints?.trim() ||
+      (await formatCombinedSlangHintsForPrompt(text, 4).catch(() => ""));
+    if (slangHints) {
+      parts.push(slangHints);
+    }
+    return parts.length > 0 ? parts.join("\n\n") : undefined;
+  }
+
   async translateSiToEn(
     text: string,
-    opts?: { conversationNote?: string }
-  ): Promise<{ englishText: string; latencyMs: number; modelId?: string }> {
+    opts?: {
+      conversationNote?: string;
+      history?: HistoryTurn[];
+      slangHints?: string;
+    }
+  ): Promise<{
+    englishText: string;
+    latencyMs: number;
+    translateDoneMs?: number;
+    modelId?: string;
+  }> {
     const { model, runtime } = await this.ensureLoaded();
     const isNllb = runtime === "nllb-ct2" || runtime === "nllb-onnx";
+    const contextPrompt = await this.buildContextPrompt(text, opts);
     const res = await this.plugin.translate({
       text,
       sourceLang: isNllb ? "sin_Sinh" : "si",
       targetLang: isNllb ? "eng_Latn" : "en",
-      contextPrompt: opts?.conversationNote
+      contextPrompt
     });
     const englishText = (res.translatedText ?? "").trim();
     if (!englishText) {
@@ -276,6 +346,7 @@ export class CapacitorOfflineModelTranslator implements OfflineModelTranslator {
     return {
       englishText,
       latencyMs: res.latencyMs,
+      translateDoneMs: res.translateDoneMs ?? Date.now(),
       modelId: res.modelId ?? model.id
     };
   }
@@ -283,16 +354,26 @@ export class CapacitorOfflineModelTranslator implements OfflineModelTranslator {
   async translateEnToSi(
     text: string,
     register: ReplyRegister,
-    opts?: { conversationNote?: string }
-  ): Promise<{ sinhalaText: string; latencyMs: number; modelId?: string }> {
+    opts?: {
+      conversationNote?: string;
+      history?: HistoryTurn[];
+      slangHints?: string;
+    }
+  ): Promise<{
+    sinhalaText: string;
+    latencyMs: number;
+    translateDoneMs?: number;
+    modelId?: string;
+  }> {
     const { model, runtime } = await this.ensureLoaded();
     const isNllb = runtime === "nllb-ct2" || runtime === "nllb-onnx";
+    const contextPrompt = await this.buildContextPrompt(text, opts);
     const res = await this.plugin.translate({
       text,
       sourceLang: isNllb ? "eng_Latn" : "en",
       targetLang: isNllb ? "sin_Sinh" : "si",
       register,
-      contextPrompt: opts?.conversationNote
+      contextPrompt
     });
     const sinhalaText = (res.translatedText ?? "").trim();
     if (!sinhalaText) {
@@ -301,6 +382,7 @@ export class CapacitorOfflineModelTranslator implements OfflineModelTranslator {
     return {
       sinhalaText,
       latencyMs: res.latencyMs,
+      translateDoneMs: res.translateDoneMs ?? Date.now(),
       modelId: res.modelId ?? model.id
     };
   }
@@ -457,5 +539,86 @@ export class OfflineTranslateModelManager {
     if (typeof this.plugin.cancelDownload === "function") {
       await this.plugin.cancelDownload();
     }
+  }
+
+  async upsertUserSlang(options: UpsertUserSlangOptions): Promise<UserSlangEntry> {
+    if (typeof this.plugin.upsertUserSlang === "function") {
+      const res = await this.plugin.upsertUserSlang(options);
+      upsertUserSlangEntry({
+        id: res.entry.id,
+        sinhala: res.entry.sinhala,
+        singlish: res.entry.singlish,
+        variants: res.entry.variants,
+        english: res.entry.english,
+        register: res.entry.register,
+        context: res.entry.context,
+        updatedAt: res.entry.updatedAt
+      });
+      return res.entry;
+    }
+    return upsertUserSlangEntry({
+      id: options.id,
+      sinhala: options.sinhala ?? "",
+      singlish: options.singlish ?? "",
+      variants: options.variants ?? "",
+      english: options.english,
+      register: options.register ?? "casual",
+      context: options.context ?? ""
+    });
+  }
+
+  async searchUserSlang(options: SearchUserSlangOptions): Promise<UserSlangEntry[]> {
+    if (typeof this.plugin.searchUserSlang === "function") {
+      const res = await this.plugin.searchUserSlang(options);
+      return res.entries;
+    }
+    if (options.includeBuiltIn) {
+      const combined = await searchCombinedSlang(options.query, {
+        limit: options.limit ?? 10
+      });
+      return combined.map((hit) => ({
+        id: hit.entry.id,
+        sinhala: hit.entry.sinhala,
+        singlish: hit.entry.singlish,
+        variants: hit.entry.singlishVariants.join(" "),
+        english: hit.entry.english,
+        register: hit.entry.register,
+        context: hit.entry.context,
+        source: hit.source,
+        score: hit.score
+      }));
+    }
+    const hits = await searchUserSlangEntries(options.query, {
+      limit: options.limit ?? 10
+    });
+    return hits.map((hit) => ({
+      id: hit.entry.id,
+      sinhala: hit.entry.sinhala,
+      singlish: hit.entry.singlish,
+      variants: hit.entry.singlishVariants.join(" "),
+      english: hit.entry.english,
+      register: hit.entry.register,
+      context: hit.entry.context,
+      source: "user-slang",
+      score: hit.score
+    }));
+  }
+
+  async listUserSlang(limit = 200): Promise<UserSlangEntry[]> {
+    if (typeof this.plugin.listUserSlang === "function") {
+      const res = await this.plugin.listUserSlang({ limit });
+      hydrateUserSlangEntries(res.entries);
+      return res.entries;
+    }
+    return listUserSlangEntries(limit);
+  }
+
+  async deleteUserSlang(id: string): Promise<boolean> {
+    deleteUserSlangEntry(id);
+    if (typeof this.plugin.deleteUserSlang === "function") {
+      const res = await this.plugin.deleteUserSlang({ id });
+      return res.deleted;
+    }
+    return true;
   }
 }

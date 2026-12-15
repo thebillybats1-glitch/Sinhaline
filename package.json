@@ -14,6 +14,7 @@
     "cap:android": "npx cap open android",
     "preview": "vite preview",
     "bench": "tsx bench/run.ts",
+    "bench:cafeteria": "tsx bench/cafeteria.ts",
     "bench:fetch-samples": "tsx bench/fetch-samples.ts",
     "test": "vitest run",
     "test:watch": "vitest",

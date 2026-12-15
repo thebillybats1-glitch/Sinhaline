@@ -12,7 +12,7 @@ import type {
 import type { OfflineModelTranslator } from "./model-translator.js";
 import {
   matchExactPhraseOrSlang,
-  searchColomboSlangFts,
+  searchCombinedSlang,
   type PhraseMatchProvenance
 } from "./colombo-slang.js";
 import {
@@ -115,13 +115,16 @@ export class OfflineTranslationPipeline {
       ? transliterateSinhalaToSinglish(sinhalaSource)
       : sinhalaSource;
 
-    // Layer 2: Pluggable on-device neural translation model (NLLB-200 / GGUF)
+    // Layer 2: Pluggable on-device neural translation model (LiteRT-LM / NLLB-200 / GGUF)
     if (this.modelTranslator) {
       try {
         if (await this.modelTranslator.isReady()) {
           const modelOut = await this.modelTranslator.translateSiToEn(
             sinhalaSource,
-            { conversationNote: req.conversationNote }
+            {
+              conversationNote: req.conversationNote,
+              history: req.history.slice(-2)
+            }
           );
           const combinedEnglish =
             parsed.englishLines.length > 0
@@ -136,7 +139,10 @@ export class OfflineTranslationPipeline {
             suggestedReplies: getOfflineSuggestedReplies(
               category,
               req.conversationNote
-            )
+            ),
+            ...(modelOut.translateDoneMs !== undefined
+              ? { translateDoneMs: modelOut.translateDoneMs }
+              : {})
           });
           return {
             ...validated,
@@ -154,11 +160,11 @@ export class OfflineTranslationPipeline {
       }
     }
 
-    // Layer 1: Exact phrasebook/slang match first, then fuzzy phrasebook + FTS5 slang + glossary
+    // Layer 1: Exact phrasebook/slang match first, then fuzzy phrasebook + combined user/Colombo FTS5 slang + glossary
     const exactMatch = matchExactPhraseOrSlang(sinhalaSource);
     const phraseMatch = exactMatch ?? matchSinhalaPhrase(sinhalaSource);
     const slangFtsHits = !exactMatch
-      ? await searchColomboSlangFts(sinhalaSource, { limit: 3 }).catch(() => [])
+      ? await searchCombinedSlang(sinhalaSource, { limit: 3 }).catch(() => [])
       : [];
     const glossary = extractGlossaryHints(sinhalaSource);
     const category: PhraseCategory | null =
@@ -186,9 +192,11 @@ export class OfflineTranslationPipeline {
       }
       isUncertain = false;
       const sourceLabel =
-        exactMatch.provenance.source === "colombo-slang"
-          ? "Colombo slang"
-          : "Offline phrasebook";
+        exactMatch.provenance.source === "user-slang"
+          ? "User slang"
+          : exactMatch.provenance.source === "colombo-slang"
+            ? "Colombo slang"
+            : "Offline phrasebook";
       const registerPart = `register: ${exactMatch.provenance.register}`;
       uncertaintyNote = `${sourceLabel} · ${registerPart} · Singlish: ${singlish}`;
     } else if (phraseMatch && phraseMatch.score >= 0.78) {
@@ -266,7 +274,10 @@ export class OfflineTranslationPipeline {
           const modelOut = await this.modelTranslator.translateEnToSi(
             req.englishText,
             req.register,
-            { conversationNote: req.conversationNote }
+            {
+              conversationNote: req.conversationNote,
+              history: req.history.slice(-2)
+            }
           );
           const singlishText =
             transliterateSinhalaToSinglish(modelOut.sinhalaText) ||

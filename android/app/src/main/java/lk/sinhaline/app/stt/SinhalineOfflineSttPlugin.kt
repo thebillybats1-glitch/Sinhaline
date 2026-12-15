@@ -25,6 +25,7 @@ import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
+import lk.sinhaline.app.OfflineModelCoordinator
 
 /**
  * Capacitor Android plugin for true offline Sinhala STT via `whisper.cpp` (NDK).
@@ -48,6 +49,19 @@ class SinhalineOfflineSttPlugin : Plugin() {
 
     @Volatile
     private var loadedFilename: String? = null
+
+    @Volatile
+    private var lastLoadedFilename: String? = null
+
+    @Volatile
+    private var lastLoadedModelId: String? = null
+
+    override fun load() {
+        super.load()
+        OfflineModelCoordinator.registerSttUnloader {
+            releaseContextLocked()
+        }
+    }
 
     private fun getModelsDir(): File {
         val dir = File(context.filesDir, MODELS_SUBDIR)
@@ -395,51 +409,55 @@ class SinhalineOfflineSttPlugin : Plugin() {
         }
 
         inferenceExecutor.execute {
-            if (!WhisperNativeBridge.isReady()) {
-                call.reject(
-                    WhisperNativeBridge.statusNote()
-                        ?: "Native whisper.cpp backend is not available."
-                )
-                return@execute
-            }
+            OfflineModelCoordinator.withSttExclusive {
+                if (!WhisperNativeBridge.isReady()) {
+                    call.reject(
+                        WhisperNativeBridge.statusNote()
+                            ?: "Native whisper.cpp backend is not available."
+                    )
+                    return@withSttExclusive
+                }
 
-            val modelFile = File(getModelsDir(), filename!!)
-            if (!modelFile.exists() || modelFile.length() <= 0L) {
-                call.reject("Model file not found in app storage: ${modelFile.name}")
-                return@execute
-            }
+                val modelFile = File(getModelsDir(), filename!!)
+                if (!modelFile.exists() || modelFile.length() <= 0L) {
+                    call.reject("Model file not found in app storage: ${modelFile.name}")
+                    return@withSttExclusive
+                }
 
-            try {
-                val startedAt = System.currentTimeMillis()
-                if (nativeContextPtr != 0L && loadedFilename == filename) {
+                try {
+                    val startedAt = System.currentTimeMillis()
+                    if (nativeContextPtr != 0L && loadedFilename == filename) {
+                        val ret = JSObject()
+                        ret.put("loaded", true)
+                        ret.put("modelId", modelId ?: loadedModelId)
+                        ret.put("filename", filename)
+                        ret.put("loadTimeMs", 0)
+                        call.resolve(ret)
+                        return@withSttExclusive
+                    }
+
+                    releaseContextLocked()
+                    val ptr = WhisperNativeBridge.initContext(modelFile.absolutePath)
+                    if (ptr == 0L) {
+                        call.reject("whisper.cpp failed to initialize model: $filename")
+                        return@withSttExclusive
+                    }
+
+                    nativeContextPtr = ptr
+                    loadedFilename = filename
+                    loadedModelId = modelId ?: filename
+                    lastLoadedFilename = filename
+                    lastLoadedModelId = loadedModelId
+
                     val ret = JSObject()
                     ret.put("loaded", true)
-                    ret.put("modelId", modelId ?: loadedModelId)
+                    ret.put("modelId", loadedModelId)
                     ret.put("filename", filename)
-                    ret.put("loadTimeMs", 0)
+                    ret.put("loadTimeMs", System.currentTimeMillis() - startedAt)
                     call.resolve(ret)
-                    return@execute
+                } catch (e: Exception) {
+                    call.reject("Failed to load Whisper model: ${e.message}", e)
                 }
-
-                releaseContextLocked()
-                val ptr = WhisperNativeBridge.initContext(modelFile.absolutePath)
-                if (ptr == 0L) {
-                    call.reject("whisper.cpp failed to initialize model: $filename")
-                    return@execute
-                }
-
-                nativeContextPtr = ptr
-                loadedFilename = filename
-                loadedModelId = modelId ?: filename
-
-                val ret = JSObject()
-                ret.put("loaded", true)
-                ret.put("modelId", loadedModelId)
-                ret.put("filename", filename)
-                ret.put("loadTimeMs", System.currentTimeMillis() - startedAt)
-                call.resolve(ret)
-            } catch (e: Exception) {
-                call.reject("Failed to load Whisper model: ${e.message}", e)
             }
         }
     }
@@ -448,7 +466,10 @@ class SinhalineOfflineSttPlugin : Plugin() {
     fun unloadModel(call: PluginCall) {
         inferenceExecutor.execute {
             val wasLoaded = nativeContextPtr != 0L
+            lastLoadedFilename = null
+            lastLoadedModelId = null
             releaseContextLocked()
+            OfflineModelCoordinator.markSttUnloaded()
             val ret = JSObject()
             ret.put("unloaded", wasLoaded)
             call.resolve(ret)
@@ -466,38 +487,54 @@ class SinhalineOfflineSttPlugin : Plugin() {
         val threads = resolveOptimalThreads(call.getInt("threads"))
 
         inferenceExecutor.execute {
-            if (!WhisperNativeBridge.isReady()) {
-                call.reject(
-                    WhisperNativeBridge.statusNote()
-                        ?: "Native whisper.cpp backend is not available."
-                )
-                return@execute
-            }
-            val ctx = nativeContextPtr
-            if (ctx == 0L) {
-                call.reject("No Whisper model is loaded. Call loadModel() first.")
-                return@execute
-            }
+            OfflineModelCoordinator.withSttExclusive {
+                if (!WhisperNativeBridge.isReady()) {
+                    call.reject(
+                        WhisperNativeBridge.statusNote()
+                            ?: "Native whisper.cpp backend is not available."
+                    )
+                    return@withSttExclusive
+                }
+                // Seamlessly reload Whisper if it was evicted during serialized Gemma translation
+                if (nativeContextPtr == 0L && lastLoadedFilename != null) {
+                    val reloadFile = File(getModelsDir(), lastLoadedFilename!!)
+                    if (reloadFile.exists() && reloadFile.length() > 0L) {
+                        val reloadedPtr = WhisperNativeBridge.initContext(reloadFile.absolutePath)
+                        if (reloadedPtr != 0L) {
+                            nativeContextPtr = reloadedPtr
+                            loadedFilename = lastLoadedFilename
+                            loadedModelId = lastLoadedModelId ?: lastLoadedFilename
+                        }
+                    }
+                }
+                val ctx = nativeContextPtr
+                if (ctx == 0L) {
+                    call.reject("No Whisper model is loaded. Call loadModel() first.")
+                    return@withSttExclusive
+                }
 
-            try {
-                val startedAt = System.currentTimeMillis()
-                val wavBytes = Base64.decode(audioBase64, Base64.DEFAULT)
-                val decoded = WhisperNativeBridge.decodeWavToMonoFloat(wavBytes)
-                val text = WhisperNativeBridge.transcribePcm(
-                    contextPtr = ctx,
-                    pcmSamples = decoded.pcm16k,
-                    language = language,
-                    threads = threads
-                ).trim()
+                try {
+                    val startedAt = System.currentTimeMillis()
+                    val wavBytes = Base64.decode(audioBase64, Base64.DEFAULT)
+                    val decoded = WhisperNativeBridge.decodeWavToMonoFloat(wavBytes)
+                    val text = WhisperNativeBridge.transcribePcm(
+                        contextPtr = ctx,
+                        pcmSamples = decoded.pcm16k,
+                        language = language,
+                        threads = threads
+                    ).trim()
+                    val sttDoneMs = System.currentTimeMillis()
 
-                val ret = JSObject()
-                ret.put("text", text)
-                ret.put("latencyMs", System.currentTimeMillis() - startedAt)
-                ret.put("durationSec", decoded.durationSec)
-                loadedModelId?.let { ret.put("modelId", it) }
-                call.resolve(ret)
-            } catch (e: Exception) {
-                call.reject("On-device Whisper transcription failed: ${e.message}", e)
+                    val ret = JSObject()
+                    ret.put("text", text)
+                    ret.put("latencyMs", sttDoneMs - startedAt)
+                    ret.put("sttDoneMs", sttDoneMs)
+                    ret.put("durationSec", decoded.durationSec)
+                    loadedModelId?.let { ret.put("modelId", it) }
+                    call.resolve(ret)
+                } catch (e: Exception) {
+                    call.reject("On-device Whisper transcription failed: ${e.message}", e)
+                }
             }
         }
     }
@@ -577,7 +614,11 @@ class SinhalineOfflineSttPlugin : Plugin() {
 
     override fun handleOnDestroy() {
         downloadCancelled.set(true)
-        inferenceExecutor.execute { releaseContextLocked() }
+        OfflineModelCoordinator.registerSttUnloader(null)
+        inferenceExecutor.execute {
+            releaseContextLocked()
+            OfflineModelCoordinator.markSttUnloaded()
+        }
         inferenceExecutor.shutdown()
         ioExecutor.shutdown()
         super.handleOnDestroy()

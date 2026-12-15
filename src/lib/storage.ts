@@ -19,7 +19,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   vadSensitivity: "balanced",
   apiBaseUrl: "",
   connectivityMode: "auto",
-  themeMode: "system"
+  themeMode: "system",
+  liveScenario: "cafeteria"
 };
 
 export function createConversation(params?: {
@@ -180,7 +181,16 @@ export function loadSettings(): AppSettings {
   try {
     const raw = localStorage.getItem(SETTINGS_KEY);
     if (!raw) return { ...DEFAULT_SETTINGS };
-    return { ...DEFAULT_SETTINGS, ...(JSON.parse(raw) as Partial<AppSettings>) };
+    const parsed = JSON.parse(raw) as Partial<AppSettings>;
+    const merged: AppSettings = { ...DEFAULT_SETTINGS, ...parsed };
+    if (
+      merged.liveScenario !== "cafeteria" &&
+      merged.liveScenario !== "quiet_1on1" &&
+      merged.liveScenario !== "lecture"
+    ) {
+      merged.liveScenario = DEFAULT_SETTINGS.liveScenario;
+    }
+    return merged;
   } catch {
     return { ...DEFAULT_SETTINGS };
   }

@@ -1,13 +1,20 @@
 package lk.sinhaline.app.translate
 
+import android.content.ComponentCallbacks2
 import android.content.Context
+import java.io.File
 import java.lang.reflect.Method
 
 /**
- * Native translation backend wired for Google LiteRT-LM (`runtimeId = "litert-lm"`).
- * Uses safe reflection/class checks so the Android project compiles cleanly whether or not
- * LiteRT-LM Gradle artifacts are bundled in the current build variant, while executing
- * model load, inference, and unload safely.
+ * Native translation backend wired for Google LiteRT-LM (`runtimeId = "litert-lm"`)
+ * targeting `gemma-4-E2B-it.litertlm` on Android (Samsung Galaxy S24, Exynos 2400, 8 GB RAM).
+ *
+ * Key runtime guarantees:
+ * - Uses safe reflection/class checks so the Android project compiles cleanly whether or not
+ *   the prebuilt `litertlm-android.aar` or `gemma-4-E2B-it.litertlm` is bundled/sideloaded yet.
+ * - Explicitly configures `Backend.CPU()` and `enable_thinking = false` to avoid NPU/GPU
+ *   driver instability on Exynos 2400 and eliminate chain-of-thought latency overhead.
+ * - Releases native Engine + Conversation sessions immediately on `unload()` or `onTrimMemory()`.
  */
 class LiteRtLmTranslateBackend(
     private val appContext: Context? = null
@@ -26,6 +33,14 @@ class LiteRtLmTranslateBackend(
     @Volatile
     private var conversationInstance: Any? = null
 
+    @Volatile
+    var activeBackendName: String = BACKEND_CPU_NAME
+        private set
+
+    @Volatile
+    var thinkingEnabled: Boolean = DEFAULT_ENABLE_THINKING
+        private set
+
     override fun isLinked(): Boolean {
         return synchronized(lock) {
             resolveEngineClass() != null
@@ -35,6 +50,8 @@ class LiteRtLmTranslateBackend(
     override fun load(modelPath: String): Boolean {
         val trimmedPath = modelPath.trim()
         if (trimmedPath.isEmpty()) return false
+        val modelFile = File(trimmedPath)
+        if (!modelFile.exists() || modelFile.length() <= 0L) return false
 
         return synchronized(lock) {
             if (!isLinked()) {
@@ -48,6 +65,8 @@ class LiteRtLmTranslateBackend(
             engineInstance = created.first
             conversationInstance = created.second
             loadedModelPath = trimmedPath
+            activeBackendName = BACKEND_CPU_NAME
+            thinkingEnabled = DEFAULT_ENABLE_THINKING
             true
         }
     }
@@ -55,6 +74,12 @@ class LiteRtLmTranslateBackend(
     override fun unload() {
         synchronized(lock) {
             unloadLocked()
+        }
+    }
+
+    fun onTrimMemory(level: Int) {
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
+            unload()
         }
     }
 
@@ -76,8 +101,15 @@ class LiteRtLmTranslateBackend(
             session = conversationInstance ?: engineInstance!!
         }
 
-        val prompt = buildTranslationPrompt(cleanText, sourceLang, targetLang, register, contextPrompt)
-        return invokeGenerateResponse(session, prompt)
+        val prompt = buildTranslationPrompt(
+            text = cleanText,
+            sourceLang = sourceLang,
+            targetLang = targetLang,
+            register = register,
+            contextPrompt = contextPrompt
+        )
+        val rawOutput = invokeGenerateResponse(session, prompt)
+        return sanitizeModelOutput(rawOutput)
     }
 
     private fun unloadLocked() {
@@ -125,25 +157,193 @@ class LiteRtLmTranslateBackend(
         return null
     }
 
+    private fun resolveBackendCpu(): Any? {
+        val backendClass = try {
+            Class.forName("com.google.ai.edge.litertlm.Backend")
+        } catch (_: Throwable) {
+            return null
+        }
+
+        // 1. Sealed/nested class `Backend.CPU()` (LiteRT-LM Kotlin SDK 0.9+)
+        try {
+            val cpuNested = Class.forName("com.google.ai.edge.litertlm.Backend\$CPU")
+            cpuNested.constructors.firstOrNull { it.parameterCount == 0 }?.let { ctor ->
+                return ctor.newInstance()
+            }
+            cpuNested.fields.firstOrNull { it.name == "INSTANCE" }?.let { field ->
+                return field.get(null)
+            }
+        } catch (_: Throwable) {
+            // Fall through to enum/static field check
+        }
+
+        // 2. Enum constant or static field `Backend.CPU`
+        try {
+            backendClass.enumConstants?.firstOrNull { it.toString().equals("CPU", ignoreCase = true) }?.let {
+                return it
+            }
+            backendClass.fields.firstOrNull { it.name.equals("CPU", ignoreCase = true) }?.let { field ->
+                return field.get(null)
+            }
+        } catch (_: Throwable) {
+            // Ignore
+        }
+        return null
+    }
+
+    private fun buildEngineConfig(modelPath: String): Any? {
+        val configClass = try {
+            Class.forName("com.google.ai.edge.litertlm.EngineConfig")
+        } catch (_: Throwable) {
+            return null
+        }
+        val cpuBackend = resolveBackendCpu()
+        val cacheDir = appContext?.cacheDir?.absolutePath
+
+        // Try EngineConfig(modelPath, backend, ...) constructors in descending specificity
+        val ctors = configClass.constructors.sortedBy { it.parameterCount }
+        for (ctor in ctors) {
+            val params = ctor.parameterTypes
+            try {
+                if (params.size == 2 && params[0] == String::class.java && cpuBackend != null && params[1].isAssignableFrom(cpuBackend.javaClass)) {
+                    return ctor.newInstance(modelPath, cpuBackend)
+                }
+                if (params.size >= 2 && params[0] == String::class.java && cpuBackend != null && params[1].isAssignableFrom(cpuBackend.javaClass)) {
+                    val args = arrayOfNulls<Any>(params.size)
+                    args[0] = modelPath
+                    args[1] = cpuBackend
+                    for (i in 2 until params.size) {
+                        args[i] = when (params[i]) {
+                            String::class.java -> if (i == params.lastIndex) cacheDir else null
+                            Int::class.javaPrimitiveType, Int::class.javaObjectType -> DEFAULT_MAX_TOKENS
+                            Boolean::class.javaPrimitiveType, Boolean::class.javaObjectType -> false
+                            else -> null
+                        }
+                    }
+                    return ctor.newInstance(*args)
+                }
+            } catch (_: Throwable) {
+                // Try next constructor overload
+            }
+        }
+        return null
+    }
+
+    private fun buildConversationConfig(): Any? {
+        val convConfigClass = try {
+            Class.forName("com.google.ai.edge.litertlm.ConversationConfig")
+        } catch (_: Throwable) {
+            return null
+        }
+
+        val extraContext: Map<String, Any> = mapOf(
+            "enable_thinking" to DEFAULT_ENABLE_THINKING
+        )
+        val systemInstruction = SYSTEM_INSTRUCTION
+
+        // Try passing system instruction + extraContext (`enable_thinking=False`) if supported
+        for (ctor in convConfigClass.constructors.sortedBy { it.parameterCount }) {
+            val params = ctor.parameterTypes
+            try {
+                if (params.isEmpty()) {
+                    return ctor.newInstance()
+                }
+                val args = arrayOfNulls<Any>(params.size)
+                var matchedKnownParam = false
+                for (i in params.indices) {
+                    val p = params[i]
+                    args[i] = when {
+                        p == Map::class.java -> {
+                            matchedKnownParam = true
+                            extraContext
+                        }
+                        p == String::class.java -> {
+                            matchedKnownParam = true
+                            systemInstruction
+                        }
+                        p == Boolean::class.javaPrimitiveType || p == Boolean::class.javaObjectType -> {
+                            DEFAULT_ENABLE_THINKING
+                        }
+                        p.name.endsWith("Contents") -> {
+                            createContents(p, systemInstruction)
+                        }
+                        else -> null
+                    }
+                }
+                if (matchedKnownParam) {
+                    return ctor.newInstance(*args)
+                }
+            } catch (_: Throwable) {
+                // Try next overload
+            }
+        }
+        return null
+    }
+
+    private fun createContents(contentsClass: Class<*>, text: String): Any? {
+        return try {
+            val ofMethod = contentsClass.methods.firstOrNull {
+                it.name == "of" && it.parameterCount == 1 && it.parameterTypes[0] == String::class.java
+            }
+            ofMethod?.invoke(null, text)
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
     private fun createEngineAndConversation(modelPath: String): Pair<Any, Any?>? {
         val engineClass = resolveEngineClass() ?: return null
         return try {
             val engine = instantiateEngine(engineClass, modelPath) ?: return null
-            val startMethod = engineClass.methods.firstOrNull {
-                it.name == "startConversation" || it.name == "createSession"
+
+            // Call `engine.initialize()` when present (LiteRT-LM Kotlin SDK)
+            engineClass.methods.firstOrNull {
+                it.name == "initialize" && it.parameterCount == 0
+            }?.invoke(engine)
+
+            // Prefer `createConversation(ConversationConfig)` with `enable_thinking=False`
+            val convConfig = buildConversationConfig()
+            if (convConfig != null) {
+                val createWithConfig = engineClass.methods.firstOrNull {
+                    (it.name == "createConversation" || it.name == "startConversation" || it.name == "createSession") &&
+                        it.parameterCount == 1 &&
+                        it.parameterTypes[0].isAssignableFrom(convConfig.javaClass)
+                }
+                if (createWithConfig != null) {
+                    val conv = createWithConfig.invoke(engine, convConfig)
+                    return Pair(engine, conv)
+                }
             }
-            if (startMethod != null && startMethod.parameterCount == 0) {
+
+            // Fallback: zero-arg conversation/session factory
+            val startMethod = engineClass.methods.firstOrNull {
+                (it.name == "createConversation" || it.name == "startConversation" || it.name == "createSession") &&
+                    it.parameterCount == 0
+            }
+            if (startMethod != null) {
                 val conv = startMethod.invoke(engine)
                 Pair(engine, conv)
             } else {
                 Pair(engine, null)
             }
-        } catch (_: Exception) {
+        } catch (_: Throwable) {
             null
         }
     }
 
     private fun instantiateEngine(engineClass: Class<*>, modelPath: String): Any? {
+        // 1. Official LiteRT-LM `Engine(EngineConfig(modelPath, Backend.CPU()))`
+        val config = buildEngineConfig(modelPath)
+        if (config != null) {
+            for (ctor in engineClass.constructors) {
+                val params = ctor.parameterTypes
+                if (params.size == 1 && params[0].isAssignableFrom(config.javaClass)) {
+                    return ctor.newInstance(config)
+                }
+            }
+        }
+
+        // 2. Fallback direct constructors (String) or (Context, String)
         for (ctor in engineClass.constructors) {
             val params = ctor.parameterTypes
             if (params.size == 1 && params[0] == String::class.java) {
@@ -158,27 +358,99 @@ class LiteRtLmTranslateBackend(
 
     private fun invokeGenerateResponse(target: Any, prompt: String): String {
         val methodNames = listOf("sendMessage", "generateResponse", "generateText", "predict")
+
+        // 1. Direct String overload: `sendMessage(String)` / `generateResponse(String)`
         for (name in methodNames) {
             val method = target.javaClass.methods.firstOrNull {
                 it.name == name && it.parameterCount == 1 && it.parameterTypes[0] == String::class.java
             }
             if (method != null) {
                 val result = method.invoke(target, prompt)
-                return result?.toString()?.trim().orEmpty()
+                return extractTextFromResponse(result)
             }
         }
+
+        // 2. LiteRT-LM `sendMessage(Message.of(prompt))` overload
+        val messageClass = try {
+            Class.forName("com.google.ai.edge.litertlm.Message")
+        } catch (_: Throwable) {
+            null
+        }
+        if (messageClass != null) {
+            val ofMethod = messageClass.methods.firstOrNull {
+                it.name == "of" && it.parameterCount == 1 && it.parameterTypes[0] == String::class.java
+            }
+            val msgObj = ofMethod?.invoke(null, prompt)
+            if (msgObj != null) {
+                val sendMsg = target.javaClass.methods.firstOrNull {
+                    it.name == "sendMessage" && it.parameterCount == 1 && it.parameterTypes[0].isAssignableFrom(messageClass)
+                }
+                if (sendMsg != null) {
+                    val result = sendMsg.invoke(target, msgObj)
+                    return extractTextFromResponse(result)
+                }
+            }
+        }
+
         throw IllegalStateException("Linked LiteRT-LM runtime does not expose a compatible text generation method.")
     }
 
-    private fun buildTranslationPrompt(
+    private fun extractTextFromResponse(result: Any?): String {
+        if (result == null) return ""
+        if (result is String) return result.trim()
+        // Support `Message.contents` / `text` / `toString()`
+        for (getter in listOf("getText", "text", "getContents", "contents")) {
+            try {
+                val m = result.javaClass.methods.firstOrNull { it.name == getter && it.parameterCount == 0 }
+                val value = m?.invoke(result)
+                if (value != null) {
+                    val str = value.toString().trim()
+                    if (str.isNotEmpty()) return str
+                }
+            } catch (_: Throwable) {
+                // Try next accessor
+            }
+        }
+        return result.toString().trim()
+    }
+
+    private fun sanitizeModelOutput(raw: String): String {
+        // Strip any stray thinking blocks if a checkpoint emits them despite enable_thinking=False
+        val withoutThought = raw.replace(Regex("(?s)<thought>.*?</thought>"), "").trim()
+        return withoutThought.removePrefix("\"").removeSuffix("\"").trim()
+    }
+
+    internal fun buildTranslationPrompt(
         text: String,
         sourceLang: String,
         targetLang: String,
         register: String?,
         contextPrompt: String?
     ): String {
-        val registerPart = if (!register.isNullOrBlank()) " (register: $register)" else ""
-        val contextPart = if (!contextPrompt.isNullOrBlank()) "\nContext: $contextPrompt" else ""
-        return "Translate from $sourceLang to $targetLang$registerPart$contextPart:\n$text"
+        val registerPart = if (!register.isNullOrBlank()) " Register: $register." else ""
+        val contextPart = if (!contextPrompt.isNullOrBlank()) "\n$contextPrompt" else ""
+        return buildString {
+            append(SYSTEM_INSTRUCTION)
+            append("\nTranslate directly from $sourceLang to $targetLang.$registerPart")
+            append(" Output ONLY the final translation without reasoning or quotes.")
+            if (contextPart.isNotEmpty()) {
+                append(contextPart)
+            }
+            append("\nUtterance:\n")
+            append(text)
+        }
+    }
+
+    companion object {
+        const val RUNTIME_ID = "litert-lm"
+        const val DEFAULT_MODEL_ID = "gemma-4-e2b-it-litertlm"
+        const val DEFAULT_MODEL_FILENAME = "gemma-4-E2B-it.litertlm"
+        const val BACKEND_CPU_NAME = "CPU"
+        const val DEFAULT_ENABLE_THINKING = false
+        private const val DEFAULT_MAX_TOKENS = 512
+
+        private const val SYSTEM_INSTRUCTION =
+            "You are Sinhaline, an offline Colombo Sinhala/Singlish <-> English interpreter. " +
+                "Preserve natural Sri Lankan slang meaning and speaker intent. Respond concisely with no thinking steps."
     }
 }

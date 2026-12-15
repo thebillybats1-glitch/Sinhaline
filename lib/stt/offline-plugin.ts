@@ -87,6 +87,7 @@ export interface TranscribeWavOptions {
 export interface TranscribeWavResult {
   text: string;
   latencyMs: number;
+  sttDoneMs?: number;
   durationSec?: number;
   modelId?: string;
 }

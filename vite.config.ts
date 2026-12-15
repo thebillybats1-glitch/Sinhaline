@@ -1,3 +1,4 @@
+import fs from "node:fs";
 import path from "node:path";
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
@@ -20,7 +21,15 @@ function localApiPlugin(): Plugin {
       dotenv.config({ path: path.resolve(".env") });
 
       server.middlewares.use(async (req, res, next) => {
-        const pathname = (req.url || "").split("?")[0];
+        const pathname = (req.url || "").split("?")[0] ?? "";
+        if (pathname.startsWith("/vad/") && pathname.endsWith(".mjs")) {
+          const assetFile = path.resolve("public", "vad", path.basename(pathname));
+          if (fs.existsSync(assetFile)) {
+            res.setHeader("Content-Type", "application/javascript; charset=utf-8");
+            res.end(fs.readFileSync(assetFile));
+            return;
+          }
+        }
         if (pathname === "/api/health") {
           await handleHealth(req, res);
           return;
