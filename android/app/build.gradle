@@ -20,9 +20,12 @@ android {
         ndk {
             abiFilters "arm64-v8a", "x86_64"
         }
-        externalNativeBuild {
-            cmake {
-                cppFlags "-std=c++17"
+        if (file('src/main/cpp/whisper.cpp/CMakeLists.txt').exists() ||
+                (project.hasProperty('enableWhisperNdk') && project.property('enableWhisperNdk').toString().toBoolean())) {
+            externalNativeBuild {
+                cmake {
+                    cppFlags "-std=c++17"
+                }
             }
         }
         aaptOptions {
@@ -42,10 +45,13 @@ android {
         sourceCompatibility JavaVersion.VERSION_21
         targetCompatibility JavaVersion.VERSION_21
     }
-    externalNativeBuild {
-        cmake {
-            path file('src/main/cpp/CMakeLists.txt')
-            version '3.22.1'
+    if (file('src/main/cpp/whisper.cpp/CMakeLists.txt').exists() ||
+            (project.hasProperty('enableWhisperNdk') && project.property('enableWhisperNdk').toString().toBoolean())) {
+        externalNativeBuild {
+            cmake {
+                path file('src/main/cpp/CMakeLists.txt')
+                version '3.22.1'
+            }
         }
     }
     packaging {
@@ -61,7 +67,8 @@ dependencies {
     implementation 'com.microsoft.onnxruntime:onnxruntime-android:1.20.0'
     // Optional Maven LiteRT-LM dependency when not sideloading litertlm-android.aar in libs/
     if (project.hasProperty('enableLiteRtLmMaven') && project.property('enableLiteRtLmMaven').toString().toBoolean()) {
-        implementation 'com.google.ai.edge.litertlm:litertlm-android:0.9.0-alpha02'
+        def liteRtLmVersion = project.hasProperty('liteRtLmVersion') ? project.property('liteRtLmVersion').toString() : '0.20.1'
+        implementation "com.google.ai.edge.litertlm:litertlm-android:${liteRtLmVersion}"
     }
     implementation "androidx.appcompat:appcompat:$androidxAppCompatVersion"
     implementation "androidx.coordinatorlayout:coordinatorlayout:$androidxCoordinatorLayoutVersion"

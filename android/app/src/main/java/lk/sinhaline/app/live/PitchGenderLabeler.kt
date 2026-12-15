@@ -65,8 +65,8 @@ class PitchGenderLabeler(
             return PitchGenderEstimate(null, PitchGenderBucket.UNKNOWN, 0)
         }
 
-        val minLag = (sampleRate / MAX_F0_HZ).coerceAtLeast(2)
-        val maxLag = (sampleRate / MIN_F0_HZ).coerceAtMost(frameSize / 2)
+        val minLag = (sampleRate / MAX_F0_HZ).toInt().coerceAtLeast(2)
+        val maxLag = (sampleRate / MIN_F0_HZ).toInt().coerceAtMost(frameSize / 2)
         if (maxLag <= minLag) {
             return PitchGenderEstimate(null, PitchGenderBucket.UNKNOWN, 0)
         }
