@@ -371,6 +371,8 @@ describe("Two-layer OfflineTranslationPipeline & pluggable local model swap", ()
     expect(translatePlugin).toContain("UUID.randomUUID()");
     expect(translatePlugin).toContain("loadedFilename == filename && loadedRuntime == runtime");
     expect(translatePlugin).toContain("unloadIfFilenameLoaded");
+    expect(translatePlugin).toContain("resolveActiveModelRuntimeFromManifest");
+    expect(translatePlugin).not.toContain("backends.keys.sorted().firstOrNull()");
 
     const appGradle = fs.readFileSync(path.resolve("android/app/build.gradle"), "utf8");
     expect(appGradle).toContain("JavaVersion.VERSION_21");
@@ -399,7 +401,15 @@ describe("CapacitorOfflineModelTranslator web fallback", () => {
     expect(await translator.isReady()).toBe(false);
   });
 
-  it("resolves default Layer 2 model dynamically from supportedRuntimes without hardcoding litert-lm", () => {
+  it("seeds NLLB-200 ONNX as default Layer 2 model and never steers toward Gemma", () => {
+    const freshManifest = createDefaultManifest();
+    expect(freshManifest.activeTranslateModelId).toBe("nllb-200-distilled-600m");
+    const seededTranslate = freshManifest.models.find((m) => m.kind === "translate");
+    expect(seededTranslate?.id).toBe("nllb-200-distilled-600m");
+    expect(seededTranslate?.runtime).toBe("nllb-onnx");
+
+    expect(DEFAULT_LITERT_LM_TRANSLATE_MODEL.name).toContain("Experimental (LiteRT-LM)");
+
     expect(resolveDefaultTranslateModel([]).id).toBe(DEFAULT_NLLB_ONNX_TRANSLATE_MODEL.id);
     expect(resolveDefaultTranslateModel(["nllb-onnx", "litert-lm"]).id).toBe(
       DEFAULT_NLLB_ONNX_TRANSLATE_MODEL.id
@@ -410,15 +420,16 @@ describe("CapacitorOfflineModelTranslator web fallback", () => {
     expect(resolveDefaultTranslateModel(["gguf-llm", "litert-lm"]).id).toBe(
       DEFAULT_GGUF_TRANSLATE_MODEL.id
     );
+    // Even when only litert-lm is linked, default stays NLLB ONNX (never Gemma)
     expect(resolveDefaultTranslateModel(["litert-lm"]).id).toBe(
-      DEFAULT_LITERT_LM_TRANSLATE_MODEL.id
+      DEFAULT_NLLB_ONNX_TRANSLATE_MODEL.id
     );
     expect(isComingSoonTranslateRuntime("nllb-onnx", ["litert-lm"])).toBe(true);
     expect(isComingSoonTranslateRuntime("nllb-onnx", ["nllb-onnx", "litert-lm"])).toBe(false);
     expect(isComingSoonTranslateRuntime("litert-lm", ["litert-lm"])).toBe(false);
   });
 
-  it("migrates legacy uninstalled nllb-ct2 manifest entries to nllb-onnx when nllb-ct2 is unavailable", async () => {
+  it("marks legacy unsupported nllb-ct2 manifest active model as incompatible without deleting files", async () => {
     const legacyManifest = upsertManifestModel(
       createDefaultManifest(),
       DEFAULT_NLLB_TRANSLATE_MODEL,
@@ -427,28 +438,94 @@ describe("CapacitorOfflineModelTranslator web fallback", () => {
 
     const direct = migrateLegacyTranslateManifest(legacyManifest, {
       supportedRuntimes: ["litert-lm"],
-      installedFiles: []
+      installedFiles: [
+        { filename: DEFAULT_NLLB_TRANSLATE_MODEL.filename, sizeBytes: 615_000_000 }
+      ]
     });
     expect(direct.migrated).toBe(true);
-    expect(direct.manifest.activeTranslateModelId).toBe(DEFAULT_NLLB_ONNX_TRANSLATE_MODEL.id);
-    expect(direct.manifest.models.some((m) => m.runtime === "nllb-ct2")).toBe(false);
-    expect(direct.manifest.models.some((m) => m.runtime === "nllb-onnx")).toBe(true);
+    expect(direct.manifest.activeTranslateModelId).toBe(DEFAULT_NLLB_TRANSLATE_MODEL.id);
+    const migratedEntry = direct.manifest.models.find(
+      (m) => m.id === DEFAULT_NLLB_TRANSLATE_MODEL.id
+    );
+    expect(migratedEntry?.compatibilityStatus).toBe("incompatible");
+    expect(migratedEntry?.incompatibleReason).toContain("nllb-ct2");
+    expect(migratedEntry?.incompatibleReason).toContain("kept on disk");
 
     const { plugin } = createMockTranslatePlugin({
-      supportedRuntimes: ["litert-lm"],
-      installedFiles: []
+      supportedRuntimes: ["litert-lm"]
     });
     const translator = new CapacitorOfflineModelTranslator(plugin);
     const overview = await translator.getOverview();
-    expect(overview.activeModel?.id).toBe(DEFAULT_NLLB_ONNX_TRANSLATE_MODEL.id);
-    expect(overview.activeModel?.runtime).toBe("nllb-onnx");
+    expect(overview.activeModel?.id).toBe(DEFAULT_NLLB_TRANSLATE_MODEL.id);
+    expect(overview.activeModelIncompatible).toBe(true);
+    expect(overview.activeModelIncompatibleReason).toContain("nllb-ct2");
+    expect(overview.layer2State).toBe("incompatible");
+    expect(await translator.isReady()).toBe(false);
     expect(plugin.saveManifest).toHaveBeenCalledTimes(1);
+    expect(plugin.deleteModel).not.toHaveBeenCalled();
 
     const nllbBackendPath = path.resolve(
       "android/app/src/main/java/lk/sinhaline/app/translate/NllbOnnxTranslateBackend.kt"
     );
+    const nllbTokBridgePath = path.resolve(
+      "android/app/src/main/java/lk/sinhaline/app/translate/NllbTokenizerBridge.kt"
+    );
+    const nllbPackValidatorPath = path.resolve(
+      "android/app/src/main/java/lk/sinhaline/app/translate/NllbPackValidator.kt"
+    );
+    const nllbJniPath = path.resolve("android/app/src/main/cpp/nllb_tokenizer_jni.cpp");
     expect(fs.existsSync(nllbBackendPath)).toBe(true);
-    expect(fs.readFileSync(nllbBackendPath, "utf8")).toContain("override fun isLinked(): Boolean = false");
+    expect(fs.existsSync(nllbTokBridgePath)).toBe(true);
+    expect(fs.existsSync(nllbPackValidatorPath)).toBe(true);
+    expect(fs.existsSync(nllbJniPath)).toBe(true);
+
+    const nllbBackendSrc = fs.readFileSync(nllbBackendPath, "utf8");
+    expect(nllbBackendSrc).toContain("NllbTokenizerBridge.isNativeLinked()");
+    expect(nllbBackendSrc).toContain("use_cache_branch");
+    expect(nllbBackendSrc).toContain("NllbPackValidator.validateDirectory");
+  });
+
+  it("reports 'coming-soon' on fresh install when nllb-onnx is unlinked, and clears automatically when linked", async () => {
+    const { plugin: unlinkedPlugin } = createMockTranslatePlugin({
+      supportedRuntimes: ["litert-lm"],
+      manifestJson: "",
+      installedFiles: []
+    });
+    const unlinkedTranslator = new CapacitorOfflineModelTranslator(unlinkedPlugin);
+    const comingSoonOverview = await unlinkedTranslator.getOverview();
+    expect(comingSoonOverview.activeModel?.id).toBe("nllb-200-distilled-600m");
+    expect(comingSoonOverview.activeRuntimeComingSoon).toBe(true);
+    expect(comingSoonOverview.activeModelIncompatible).toBe(false);
+    expect(comingSoonOverview.layer2State).toBe("coming-soon");
+    expect(await unlinkedTranslator.isReady()).toBe(false);
+
+    // Once nllb-onnx is linked (Phase C), coming-soon clears automatically
+    const { plugin: linkedPlugin } = createMockTranslatePlugin({
+      supportedRuntimes: ["nllb-onnx", "litert-lm"],
+      manifestJson: "",
+      installedFiles: []
+    });
+    const linkedTranslator = new CapacitorOfflineModelTranslator(linkedPlugin);
+    const phrasebookOverview = await linkedTranslator.getOverview();
+    expect(phrasebookOverview.activeRuntimeComingSoon).toBe(false);
+    expect(phrasebookOverview.layer2State).toBe("phrasebook-active");
+
+    // When the NLLB file is installed and runtime is linked, state becomes ready -> loaded
+    const { plugin: readyPlugin } = createMockTranslatePlugin({
+      supportedRuntimes: ["nllb-onnx", "litert-lm"],
+      manifestJson: "",
+      installedFiles: [
+        { filename: DEFAULT_NLLB_ONNX_TRANSLATE_MODEL.filename, sizeBytes: 500_000_000 }
+      ]
+    });
+    const readyTranslator = new CapacitorOfflineModelTranslator(readyPlugin);
+    const readyOverview = await readyTranslator.getOverview();
+    expect(readyOverview.layer2State).toBe("ready");
+    expect(await readyTranslator.isReady()).toBe(true);
+
+    await readyTranslator.ensureLoaded();
+    const loadedOverview = await readyTranslator.getOverview();
+    expect(loadedOverview.layer2State).toBe("loaded");
   });
 
   it("deduplicates concurrent ensureLoaded() calls and supports loadActiveModel()", async () => {

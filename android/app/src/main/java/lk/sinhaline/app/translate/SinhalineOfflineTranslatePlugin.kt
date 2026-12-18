@@ -27,6 +27,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import lk.sinhaline.app.OfflineModelCoordinator
 import lk.sinhaline.app.stt.SinhalineOfflineSttPlugin
+import org.json.JSONObject
 
 /**
  * Pluggable native runtime interface for Layer 2 offline translation models.
@@ -151,13 +152,19 @@ class SinhalineOfflineTranslatePlugin : Plugin() {
 
                 val installedFiles = JSArray()
                 modelsDir.listFiles()
-                    ?.filter { it.isFile && it.name != MANIFEST_FILENAME && !it.name.endsWith(".part") && !it.name.endsWith(".tmp") }
+                    ?.filter { entry ->
+                        entry.name != MANIFEST_FILENAME &&
+                            !entry.name.endsWith(".part") &&
+                            !entry.name.endsWith(".tmp") &&
+                            (entry.isFile || (entry.isDirectory && File(entry, NllbPackValidator.PACK_MANIFEST_NAME).exists()))
+                    }
                     ?.sortedBy { it.name }
-                    ?.forEach { file ->
+                    ?.forEach { entry ->
                         val item = JSObject()
-                        item.put("filename", file.name)
-                        item.put("sizeBytes", file.length())
-                        item.put("lastModifiedMs", file.lastModified())
+                        item.put("filename", entry.name)
+                        val sizeBytes = if (entry.isDirectory) directorySizeBytes(entry) else entry.length()
+                        item.put("sizeBytes", sizeBytes)
+                        item.put("lastModifiedMs", entry.lastModified())
                         installedFiles.put(item)
                     }
 
@@ -407,6 +414,38 @@ class SinhalineOfflineTranslatePlugin : Plugin() {
                     }
                 }
 
+                val lowerFinal = finalFilename.lowercase(Locale.US)
+                if (lowerFinal.endsWith(".onnx")) {
+                    partFile.delete()
+                    val msg = "Rejected '$finalFilename': bare .onnx files are not accepted for NLLB ONNX. Import a .zip pack containing pack.json, encoder_model.onnx, decoder_model_merged_int8.onnx, and tokenizer."
+                    Log.e(TAG, msg)
+                    call.reject(msg)
+                    return@execute
+                }
+
+                if (lowerFinal.endsWith(".zip")) {
+                    val packId = finalFilename.removeSuffix(".zip").removeSuffix(".ZIP")
+                    val packDir = File(getModelsDir(), packId)
+                    val packResult = NllbPackValidator.extractAndValidateZip(partFile, packDir)
+                    partFile.delete()
+                    if (!packResult.valid || packResult.pack == null) {
+                        val msg = packResult.errorMessage ?: "Invalid NLLB model pack: $finalFilename"
+                        Log.e(TAG, msg)
+                        call.reject(msg)
+                        return@execute
+                    }
+                    val sha256 = digest.digest().joinToString("") { "%02x".format(it) }
+                    unloadIfFilenameLoaded(packId)
+                    val ret = JSObject()
+                    ret.put("cancelled", false)
+                    ret.put("filename", packId)
+                    ret.put("sizeBytes", directorySizeBytes(packDir))
+                    ret.put("sha256", sha256)
+                    ret.put("path", packDir.absolutePath)
+                    call.resolve(ret)
+                    return@execute
+                }
+
                 val validation = LiteRtLmTranslateBackend.validateTranslationModelFile(partFile, finalFilename)
                 if (!validation.valid) {
                     partFile.delete()
@@ -450,7 +489,11 @@ class SinhalineOfflineTranslatePlugin : Plugin() {
                     unloadLocked()
                 }
                 val target = File(getModelsDir(), filename!!)
-                val deleted = !target.exists() || target.delete()
+                val deleted = when {
+                    !target.exists() -> true
+                    target.isDirectory -> target.deleteRecursively()
+                    else -> target.delete()
+                }
                 val ret = JSObject()
                 ret.put("deleted", deleted)
                 call.resolve(ret)
@@ -473,22 +516,25 @@ class SinhalineOfflineTranslatePlugin : Plugin() {
 
         inferenceExecutor.execute {
             OfflineModelCoordinator.withTranslateExclusive {
-                val runtime = requestedRuntime
+                val runtime = requestedRuntime?.takeIf { it.isNotEmpty() }
+                    ?: resolveActiveModelRuntimeFromManifest(filename!!, modelId)
                     ?: inferRuntimeFromFilename(filename!!)
-                    ?: backends.keys.sorted().firstOrNull()
                 if (runtime == null) {
-                    call.reject("No native translation runtime is linked in this APK build.")
+                    call.reject("Could not determine runtime for translation model '$filename'. Ensure the active model specifies a valid runtime.")
                     return@withTranslateExclusive
                 }
                 val backend = backends[runtime]
                 if (backend == null) {
-                    call.reject("Native runtime '$runtime' is not linked in this APK build.")
+                    val registered = if (backends.isEmpty()) "none" else backends.keys.sorted().joinToString(", ")
+                    call.reject("Native runtime '$runtime' is not registered in this APK build (registered: $registered).")
                     return@withTranslateExclusive
                 }
 
                 val modelFile = File(getModelsDir(), filename!!)
-                if (!modelFile.exists() || modelFile.length() <= 0L) {
-                    call.reject("Translation model file not found: $filename")
+                val existsAndNonEmpty = modelFile.exists() &&
+                    (modelFile.isDirectory || modelFile.length() > 0L)
+                if (!existsAndNonEmpty) {
+                    call.reject("Translation model file or pack not found: $filename")
                     return@withTranslateExclusive
                 }
 
@@ -710,6 +756,37 @@ class SinhalineOfflineTranslatePlugin : Plugin() {
         }
     }
 
+    private fun resolveActiveModelRuntimeFromManifest(filename: String, modelId: String?): String? {
+        return try {
+            val manifestText = synchronized(SinhalineOfflineSttPlugin.MANIFEST_LOCK) {
+                val manifestFile = getManifestFile()
+                if (manifestFile.exists()) manifestFile.readText(Charsets.UTF_8) else ""
+            }
+            if (manifestText.isBlank()) return null
+            val root = JSONObject(manifestText)
+            val activeId = modelId?.takeIf { it.isNotBlank() }
+                ?: root.optString("activeTranslateModelId", "").takeIf { it.isNotBlank() }
+            val models = root.optJSONArray("models") ?: return null
+            var filenameMatch: String? = null
+            for (i in 0 until models.length()) {
+                val item = models.optJSONObject(i) ?: continue
+                if (item.optString("kind", "") != "translate") continue
+                val runtime = item.optString("runtime", "").trim()
+                if (runtime.isEmpty()) continue
+                if (activeId != null && item.optString("id", "") == activeId) {
+                    return runtime
+                }
+                if (filenameMatch == null && item.optString("filename", "") == filename) {
+                    filenameMatch = runtime
+                }
+            }
+            filenameMatch
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to resolve active translation model runtime from manifest: ${e.message}", e)
+            null
+        }
+    }
+
     private fun inferRuntimeFromFilename(filename: String): String? {
         val lower = filename.lowercase(Locale.US)
         return when {
@@ -739,6 +816,11 @@ class SinhalineOfflineTranslatePlugin : Plugin() {
                 OfflineModelCoordinator.markTranslateUnloaded()
             }
         }
+    }
+
+    private fun directorySizeBytes(dir: File): Long {
+        if (!dir.exists() || !dir.isDirectory) return 0L
+        return dir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
     }
 
     private fun computeSha256(file: File): String {

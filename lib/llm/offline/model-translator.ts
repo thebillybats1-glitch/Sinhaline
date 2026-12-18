@@ -5,6 +5,7 @@ import type {
 } from "../../../shared/types.js";
 import {
   createDefaultManifest,
+  DEFAULT_NLLB_ONNX_TRANSLATE_MODEL,
   getActiveModel,
   isSafeModelFilename,
   parseOfflineManifest,
@@ -67,23 +68,17 @@ export const DEFAULT_GGUF_TRANSLATE_MODEL: OfflineModelEntry = {
   language: "si-en"
 };
 
-export const DEFAULT_NLLB_ONNX_TRANSLATE_MODEL: OfflineModelEntry = {
-  id: "nllb-200-distilled-600m-onnx",
-  kind: "translate",
-  runtime: "nllb-onnx",
-  name: "NLLB-200 Distilled 600M (ONNX INT8, SI↔EN)",
-  filename: "nllb-200-distilled-600m-int8.onnx",
-  version: "finetuned-onnx-int8",
-  quantization: "int8",
-  language: "si-en",
-  sourceRepo: "facebook/nllb-200-distilled-600M"
-};
+export { DEFAULT_NLLB_ONNX_TRANSLATE_MODEL };
 
+/**
+ * Optional experimental LiteRT-LM model (Gemma 4 E2B IT).
+ * Kept linked and available for manual import, but never seeded or recommended as default.
+ */
 export const DEFAULT_LITERT_LM_TRANSLATE_MODEL: OfflineModelEntry = {
   id: "gemma-4-e2b-it-litertlm",
   kind: "translate",
   runtime: "litert-lm",
-  name: "Gemma 4 E2B IT (LiteRT-LM CPU, SI↔EN)",
+  name: "Gemma 4 E2B IT — Experimental (LiteRT-LM)",
   filename: "gemma-4-E2B-it.litertlm",
   version: "gemma-4-e2b-it-cpu",
   quantization: "int4",
@@ -98,8 +93,15 @@ export const TRANSLATE_RUNTIME_LABELS: Record<OfflineTranslateRuntime, string> =
   "nllb-ct2": "NLLB-200 CTranslate2",
   "nllb-onnx": "NLLB-200 ONNX",
   "gguf-llm": "llama.cpp GGUF",
-  "litert-lm": "LiteRT-LM"
+  "litert-lm": "Experimental (LiteRT-LM)"
 };
+
+export type Layer2TranslateState =
+  | "loaded"
+  | "ready"
+  | "incompatible"
+  | "coming-soon"
+  | "phrasebook-active";
 
 export function isComingSoonTranslateRuntime(
   runtime: string,
@@ -113,9 +115,9 @@ export function isComingSoonTranslateRuntime(
 }
 
 /**
- * Selects the default Layer 2 translation model based on which native runtimes
- * are actually linked in the APK. Never hardcodes `litert-lm` when another
- * runtime is available or when no runtime is linked.
+ * Selects the default Layer 2 translation model based on linked runtimes,
+ * keeping NLLB-200 ONNX as the primary default and never steering users toward
+ * Gemma / LiteRT-LM (which remains optional & experimental).
  */
 export function resolveDefaultTranslateModel(
   supportedRuntimes: readonly OfflineTranslateRuntime[] = []
@@ -123,8 +125,7 @@ export function resolveDefaultTranslateModel(
   const priorityOrder: readonly OfflineTranslateRuntime[] = [
     "nllb-onnx",
     "nllb-ct2",
-    "gguf-llm",
-    "litert-lm"
+    "gguf-llm"
   ];
   for (const rt of priorityOrder) {
     if (supportedRuntimes.includes(rt)) {
@@ -135,8 +136,6 @@ export function resolveDefaultTranslateModel(
           return DEFAULT_NLLB_TRANSLATE_MODEL;
         case "gguf-llm":
           return DEFAULT_GGUF_TRANSLATE_MODEL;
-        case "litert-lm":
-          return DEFAULT_LITERT_LM_TRANSLATE_MODEL;
       }
     }
   }
@@ -144,8 +143,14 @@ export function resolveDefaultTranslateModel(
 }
 
 /**
- * Migrates legacy uninstalled `nllb-ct2` manifest entries to the `nllb-onnx`
- * runtime slot when `nllb-ct2` is not linked in the APK.
+ * Manifest migration on startup:
+ * - If the stored manifest has an active translate model whose runtime is not
+ *   currently supported (and not a planned coming-soon runtime like `nllb-onnx`),
+ *   marks that entry `compatibilityStatus: "incompatible"` with a one-line
+ *   explanation while preserving the entry and any file on disk.
+ * - If a previously incompatible model's runtime is now supported, clears the
+ *   incompatible flag.
+ * - Never crashes or silently deletes user files.
  */
 export function migrateLegacyTranslateManifest(
   manifest: OfflineModelManifest,
@@ -155,51 +160,50 @@ export function migrateLegacyTranslateManifest(
   }
 ): { manifest: OfflineModelManifest; migrated: boolean } {
   const supported = opts?.supportedRuntimes ?? [];
-  if (supported.includes("nllb-ct2")) {
+  const activeTranslate = getActiveModel(manifest, "translate");
+  if (!activeTranslate) {
     return { manifest, migrated: false };
   }
 
-  const installedSet = new Set(
-    (opts?.installedFiles ?? [])
-      .filter((f) => f.sizeBytes > 0)
-      .map((f) => f.filename)
-  );
-
   let migrated = false;
-  let nextActiveTranslateId = manifest.activeTranslateModelId;
-  const seenIds = new Set<string>();
-  const nextModels: OfflineModelEntry[] = [];
+  const nextModels = manifest.models.map((entry) => {
+    if (entry.kind !== "translate") return entry;
 
-  for (const entry of manifest.models) {
+    const isSupported =
+      isTranslateRuntime(entry.runtime) && supported.includes(entry.runtime);
+    const isComingSoon = isComingSoonTranslateRuntime(entry.runtime, supported);
+
+    if (entry.id === activeTranslate.id && !isSupported && !isComingSoon) {
+      const reason = `Runtime '${entry.runtime}' is not supported in this build. Your file is kept on disk; import an NLLB ONNX model or remove it.`;
+      if (
+        entry.compatibilityStatus !== "incompatible" ||
+        entry.incompatibleReason !== reason
+      ) {
+        migrated = true;
+        return {
+          ...entry,
+          compatibilityStatus: "incompatible" as const,
+          incompatibleReason: reason
+        };
+      }
+      return entry;
+    }
+
     if (
-      entry.kind === "translate" &&
-      entry.runtime === "nllb-ct2" &&
-      !installedSet.has(entry.filename)
+      (isSupported || isComingSoon) &&
+      (entry.compatibilityStatus === "incompatible" || entry.incompatibleReason)
     ) {
       migrated = true;
-      const replacement: OfflineModelEntry =
-        entry.id === DEFAULT_NLLB_TRANSLATE_MODEL.id
-          ? { ...DEFAULT_NLLB_ONNX_TRANSLATE_MODEL }
-          : {
-              ...entry,
-              runtime: "nllb-onnx",
-              filename: entry.filename.replace(/\.ct2$/i, ".onnx")
-            };
-      if (nextActiveTranslateId === entry.id) {
-        nextActiveTranslateId = replacement.id;
-      }
-      if (!seenIds.has(replacement.id)) {
-        seenIds.add(replacement.id);
-        nextModels.push(replacement);
-      }
-      continue;
+      const {
+        compatibilityStatus: _status,
+        incompatibleReason: _reason,
+        ...rest
+      } = entry;
+      return rest;
     }
 
-    if (!seenIds.has(entry.id)) {
-      seenIds.add(entry.id);
-      nextModels.push(entry);
-    }
-  }
+    return entry;
+  });
 
   if (!migrated) {
     return { manifest, migrated: false };
@@ -208,7 +212,6 @@ export function migrateLegacyTranslateManifest(
   return {
     manifest: {
       ...manifest,
-      ...(nextActiveTranslateId ? { activeTranslateModelId: nextActiveTranslateId } : {}),
       models: nextModels
     },
     migrated: true
@@ -252,6 +255,10 @@ export interface OfflineTranslateOverview {
   nativeBackendReady: boolean;
   supportedRuntimes: OfflineTranslateRuntime[];
   activeRuntimeSupported: boolean;
+  activeRuntimeComingSoon: boolean;
+  activeModelIncompatible: boolean;
+  activeModelIncompatibleReason?: string;
+  layer2State: Layer2TranslateState;
   defaultModel: OfflineModelEntry;
   modelsDir: string;
   manifest: OfflineModelManifest;
@@ -313,15 +320,21 @@ export class CapacitorOfflineModelTranslator implements OfflineModelTranslator {
       status = await this.plugin.getStatus();
     } catch {
       const manifest = createDefaultManifest();
+      const activeModel = getActiveModel(manifest, "translate");
       return {
         supported: false,
         nativeBackendReady: false,
         supportedRuntimes: [],
         activeRuntimeSupported: false,
+        activeRuntimeComingSoon: Boolean(
+          activeModel && isComingSoonTranslateRuntime(activeModel.runtime, [])
+        ),
+        activeModelIncompatible: false,
+        layer2State: "phrasebook-active",
         defaultModel: resolveDefaultTranslateModel([]),
         modelsDir: "",
         manifest,
-        activeModel: getActiveModel(manifest, "translate"),
+        activeModel,
         activeModelInstalled: false,
         installedFiles: [],
         loadedModelId: null,
@@ -363,15 +376,47 @@ export class CapacitorOfflineModelTranslator implements OfflineModelTranslator {
       status.nativeBackendReady &&
         activeModel &&
         isTranslateRuntime(activeModel.runtime) &&
-        (supportedRuntimes.length === 0 ||
-          supportedRuntimes.includes(activeModel.runtime))
+        supportedRuntimes.includes(activeModel.runtime)
     );
+    const activeRuntimeComingSoon = Boolean(
+      activeModel &&
+        !activeRuntimeSupported &&
+        isComingSoonTranslateRuntime(activeModel.runtime, supportedRuntimes)
+    );
+    const activeModelIncompatible = Boolean(
+      activeModel &&
+        !activeRuntimeSupported &&
+        !activeRuntimeComingSoon &&
+        (activeModel.compatibilityStatus === "incompatible" || activeModelInstalled)
+    );
+    const activeModelIncompatibleReason = activeModelIncompatible
+      ? activeModel?.incompatibleReason ??
+        `Runtime '${activeModel?.runtime}' is not supported in this build. Your file is kept on disk.`
+      : undefined;
+
+    let layer2State: Layer2TranslateState;
+    if (activeModelIncompatible) {
+      layer2State = "incompatible";
+    } else if (activeRuntimeComingSoon) {
+      layer2State = "coming-soon";
+    } else if (activeModelInstalled && activeRuntimeSupported) {
+      layer2State =
+        status.loadedFilename && status.loadedFilename === activeModel?.filename
+          ? "loaded"
+          : "ready";
+    } else {
+      layer2State = "phrasebook-active";
+    }
 
     return {
       supported: status.supported,
       nativeBackendReady: status.nativeBackendReady,
       supportedRuntimes,
       activeRuntimeSupported,
+      activeRuntimeComingSoon,
+      activeModelIncompatible,
+      activeModelIncompatibleReason,
+      layer2State,
       defaultModel: resolveDefaultTranslateModel(supportedRuntimes),
       modelsDir: status.modelsDir,
       manifest,
@@ -389,13 +434,8 @@ export class CapacitorOfflineModelTranslator implements OfflineModelTranslator {
     const overview = await this.getOverview();
     if (!overview.supported || !overview.nativeBackendReady) return false;
     if (!overview.activeModel || !overview.activeModelInstalled) return false;
-    if (!isTranslateRuntime(overview.activeModel.runtime)) return false;
-    if (
-      overview.supportedRuntimes.length > 0 &&
-      !overview.supportedRuntimes.includes(overview.activeModel.runtime)
-    ) {
-      return false;
-    }
+    if (!overview.activeRuntimeSupported) return false;
+    if (overview.activeModelIncompatible || overview.activeRuntimeComingSoon) return false;
     return true;
   }
 

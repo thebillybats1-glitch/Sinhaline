@@ -1,0 +1,51 @@
+source,reference,direction,register_tag
+මීටරේට යන්න පුළුවන්ද?,Can we go by the meter?,si->en,colombo_slang
+කොළඹ කොටුවට රුපියල් පන්සීයයි.,It is five hundred rupees to Colombo Fort.,si->en,general
+කරුණාකරලා මෙතනින් නවත්තන්න.,Please stop here.,si->en,general
+මේක කීයද?,How much is this?,si->en,colombo_slang
+මිරිස් අඩුවෙන් දාන්න.,Put less chili.,si->en,general
+බිල ගේන්න පුළුවන්ද?,Could you bring the bill?,si->en,general
+වතුර බෝතලයක් දෙන්න.,Give me a bottle of water.,si->en,general
+බොහොම ස්තූතියි.,Thank you very much.,si->en,general
+කොහෙද යන්නේ?,Where are you going?,si->en,general
+දකුණට හැරෙන්න.,Turn right.,si->en,general
+වමට හැරෙන්න.,Turn left.,si->en,general
+කෙලින්ම යන්න.,Go straight.,si->en,general
+මේක ටිකක් අඩු කරන්න පුළුවන්ද?,Can you reduce the price of this a little?,si->en,general
+දුම්රිය ස්ථානය කොහෙද?,Where is the railway station?,si->en,general
+අද කාලගුණය හරිම රස්නෙයි.,The weather is very hot today.,si->en,general
+මට කෝපි එකක් ඕනේ.,I want a coffee.,si->en,general
+සීනි නැතුව තේ එකක් දෙන්න.,Give me a tea without sugar.,si->en,general
+ගාල්ලට යන්න කොච්චර වෙලා යනවද?,How long does it take to go to Galle?,si->en,general
+මට සිංහල ටිකක් විතරයි තේරෙන්නේ.,I only understand a little Sinhala.,si->en,general
+කරුණාකරලා ටිකක් හිමින් කියන්න.,Please speak a little slowly.,si->en,general
+ළඟම ඖෂධහල කොහෙද?,Where is the nearest pharmacy?,si->en,general
+මට කාඩ් එකෙන් ගෙවන්න පුළුවන්ද?,Can I pay by card?,si->en,general
+විනාඩි පහක් ඉන්න පුළුවන්ද?,Can you wait five minutes?,si->en,general
+මේ බස් එක මහනුවරට යනවද?,Does this bus go to Kandy?,si->en,general
+ඔබට කොහොමද?,How are you?,si->en,general
+Can we go by the meter?,මීටරේට යන්න පුළුවන්ද?,en->si,colombo_slang
+Please stop right here.,කරුණාකරලා මෙතනින් නවත්තන්න.,en->si,general
+How much is this?,මේක කීයද?,en->si,colombo_slang
+"Could I get the bill, please?",බිල ගේන්න පුළුවන්ද?,en->si,general
+"One bottle of cold water, please.",සීතල වතුර බෝතලයක් දෙන්න.,en->si,general
+"Not too spicy, please.",මිරිස් අඩුවෙන් දාන්න.,en->si,general
+Thank you very much.,බොහොම ස්තූතියි.,en->si,general
+Where is the train station?,දුම්රිය ස්ථානය කොහෙද?,en->si,general
+Turn left at the next junction.,ඊළඟ හන්දියෙන් වමට හැරෙන්න.,en->si,general
+Go straight ahead.,කෙලින්ම ඉදිරියට යන්න.,en->si,general
+How far is Colombo Fort from here?,මෙතන ඉඳන් කොළඹ කොටුවට කොච්චර දුරද?,en->si,general
+Can I pay by credit card?,මට ක්‍රෙඩිට් කාඩ් එකෙන් ගෙවන්න පුළුවන්ද?,en->si,general
+Please wait five minutes.,කරුණාකරලා විනාඩි පහක් ඉන්න.,en->si,general
+I am looking for a good hotel.,මම හොඳ හෝටලයක් හොයනවා.,en->si,general
+What time does the bus leave?,බස් එක කීයටද පිටත් වෙන්නේ?,en->si,general
+I only speak a little Sinhala.,මට සිංහල ටිකක් විතරයි කතා කරන්න පුළුවන්.,en->si,general
+Please speak slowly.,කරුණාකරලා හිමින් කතා කරන්න.,en->si,general
+Where can I buy a SIM card?,මට සිම් කාඩ් එකක් ගන්න පුළුවන් කොහෙන්ද?,en->si,general
+"Two cups of tea with milk, please.",කිරි තේ කෝප්ප දෙකක් දෙන්න.,en->si,general
+Is the Wi-Fi working here?,මෙතන වයිෆයි වැඩ කරනවද?,en->si,general
+How much for one kilogram of mangoes?,අඹ කිලෝ එකක් කීයද?,en->si,colombo_slang
+I need to go to the airport.,මට ගුවන්තොටුපළට යන්න ඕනේ.,en->si,general
+"Good morning, how are you?","සුබ උදෑසනක්, ඔබට කොහොමද?",en->si,general
+"Excuse me, where is the restroom?","සමාවෙන්න, වැසිකිළිය කොහෙද?",en->si,general
+That is too expensive.,ඒක ගොඩක් ගණන් වැඩියි.,en->si,general

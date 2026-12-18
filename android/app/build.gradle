@@ -10,6 +10,10 @@ def androidxEspressoCoreVersion = rootProject.ext.androidxEspressoCoreVersion
 android {
     namespace = "lk.sinhaline.app"
     compileSdk = rootProject.ext.compileSdkVersion
+    ndkVersion "28.0.13004108"
+    def hasNativeCpp = file('src/main/cpp/whisper.cpp/CMakeLists.txt').exists() ||
+            file('src/main/cpp/sentencepiece-lite/sentencepiece_lite.h').exists() ||
+            (project.hasProperty('enableWhisperNdk') && project.property('enableWhisperNdk').toString().toBoolean())
     defaultConfig {
         applicationId "lk.sinhaline.app"
         minSdk = rootProject.ext.minSdkVersion
@@ -17,14 +21,12 @@ android {
         versionCode 1
         versionName "1.0"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
-        ndk {
-            abiFilters "arm64-v8a", "x86_64"
-        }
-        if (file('src/main/cpp/whisper.cpp/CMakeLists.txt').exists() ||
-                (project.hasProperty('enableWhisperNdk') && project.property('enableWhisperNdk').toString().toBoolean())) {
+        if (hasNativeCpp) {
             externalNativeBuild {
                 cmake {
-                    cppFlags "-std=c++17"
+                    // Per-target C++ standards are configured in CMakeLists.txt
+                    // (C++17 for sinhaline_whisper, C++20 for sinhaline_nllb_tok).
+                    arguments "-DANDROID_STL=c++_shared"
                 }
             }
         }
@@ -32,11 +34,19 @@ android {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
              // Default: https://android.googlesource.com/platform/frameworks/base/+/282e181b58cf72b6ca770dc7ca5f91f135444502/tools/aapt/AaptAssets.cpp#61
             ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
-            noCompress "onnx", "ort", "bin", "litertlm", "tflite", "model"
+            noCompress "onnx", "ort", "bin", "litertlm", "tflite", "model", "fb"
         }
     }
     buildTypes {
+        debug {
+            ndk {
+                abiFilters "arm64-v8a", "x86_64"
+            }
+        }
         release {
+            ndk {
+                abiFilters "arm64-v8a"
+            }
             minifyEnabled true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }
@@ -45,8 +55,7 @@ android {
         sourceCompatibility JavaVersion.VERSION_21
         targetCompatibility JavaVersion.VERSION_21
     }
-    if (file('src/main/cpp/whisper.cpp/CMakeLists.txt').exists() ||
-            (project.hasProperty('enableWhisperNdk') && project.property('enableWhisperNdk').toString().toBoolean())) {
+    if (hasNativeCpp) {
         externalNativeBuild {
             cmake {
                 path file('src/main/cpp/CMakeLists.txt')

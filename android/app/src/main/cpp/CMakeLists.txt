@@ -52,3 +52,30 @@ else()
         ${log-lib}
     )
 endif()
+
+# Optional NLLB-200 SentencePiece Lite JNI bridge (C++20, zero dependencies, 16 KB page aligned)
+set(SP_LITE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/sentencepiece-lite")
+add_library(sinhaline_nllb_tok SHARED
+    nllb_tokenizer_jni.cpp
+)
+target_compile_features(sinhaline_nllb_tok PRIVATE cxx_std_20)
+target_link_options(sinhaline_nllb_tok PRIVATE "-Wl,-z,max-page-size=16384")
+
+if(EXISTS "${SP_LITE_DIR}/sentencepiece_lite.h" AND EXISTS "${SP_LITE_DIR}/sentencepiece_lite.cc")
+    message(STATUS "[sinhaline_nllb_tok] Found amalgamated SentencePiece Lite at ${SP_LITE_DIR}; enabling full C++20 build.")
+    target_sources(sinhaline_nllb_tok PRIVATE "${SP_LITE_DIR}/sentencepiece_lite.cc")
+    target_compile_definitions(sinhaline_nllb_tok PRIVATE SINHALINE_HAS_SP_LITE=1)
+    target_compile_options(sinhaline_nllb_tok PRIVATE "-O3" "-Wno-sign-compare" "-Wno-deprecated-declarations")
+    target_include_directories(sinhaline_nllb_tok PRIVATE "${SP_LITE_DIR}")
+    target_link_libraries(sinhaline_nllb_tok
+        ${android-lib}
+        ${log-lib}
+    )
+else()
+    message(WARNING "[sinhaline_nllb_tok] SentencePiece Lite not found at ${SP_LITE_DIR}. Building JNI stub (nativeIsCompiled() returns false).")
+    target_compile_definitions(sinhaline_nllb_tok PRIVATE SINHALINE_HAS_SP_LITE=0)
+    target_link_libraries(sinhaline_nllb_tok
+        ${android-lib}
+        ${log-lib}
+    )
+endif()

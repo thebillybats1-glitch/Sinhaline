@@ -166,14 +166,14 @@ describe("Offline model manifest schema & safety", () => {
     const withSwapped = upsertManifestModel(base, swappedEntry, { setActive: true });
     const roundTripped = parseOfflineManifest(serializeOfflineManifest(withSwapped));
     expect(roundTripped.activeSttModelId).toBe("sinhaspeech-whisper-small-q8_0");
-    expect(roundTripped.models).toHaveLength(2);
+    expect(roundTripped.models.filter((m) => m.kind === "stt")).toHaveLength(2);
     expect(getActiveModel(roundTripped, "stt")?.filename).toBe(
       "ggml-sinhaspeech-small-q8_0.bin"
     );
 
     const afterRemove = removeManifestModel(roundTripped, "sinhaspeech-whisper-small-q8_0");
     expect(afterRemove.activeSttModelId).toBe(DEFAULT_SINHASPEECH_STT_MODEL.id);
-    expect(afterRemove.models).toHaveLength(1);
+    expect(afterRemove.models.filter((m) => m.kind === "stt")).toHaveLength(1);
   });
 
   it("infers quantization tag from sideloaded filenames", () => {

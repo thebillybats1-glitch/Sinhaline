@@ -51,7 +51,9 @@ export const OfflineModelEntrySchema = z.object({
     .optional(),
   downloadUrl: z.string().url().optional(),
   sourceRepo: z.string().trim().max(180).optional(),
-  installedAt: z.string().trim().optional()
+  installedAt: z.string().trim().optional(),
+  compatibilityStatus: z.enum(["compatible", "incompatible"]).optional(),
+  incompatibleReason: z.string().trim().max(240).optional()
 });
 
 export type OfflineModelEntry = z.infer<typeof OfflineModelEntrySchema>;
@@ -82,11 +84,32 @@ export const DEFAULT_SINHASPEECH_STT_MODEL: OfflineModelEntry = {
   sourceRepo: "SinhaSpeech/whisper-small-sinhala-run12-best"
 };
 
+/**
+ * Default seeded Layer 2 translation entry for NLLB-200-distilled-600M ONNX INT8.
+ * Swappable later with a fine-tuned NLLB checkpoint (same architecture and tokenizer)
+ * via file import with zero TypeScript code changes.
+ */
+export const DEFAULT_NLLB_ONNX_TRANSLATE_MODEL: OfflineModelEntry = {
+  id: "nllb-200-distilled-600m",
+  kind: "translate",
+  runtime: "nllb-onnx",
+  name: "NLLB-200 Distilled 600M (ONNX INT8, SI↔EN)",
+  filename: "nllb-200-distilled-600m-int8.onnx",
+  version: "pretrained-onnx-int8",
+  quantization: "int8",
+  language: "si-en",
+  sourceRepo: "facebook/nllb-200-distilled-600M"
+};
+
 export function createDefaultManifest(): OfflineModelManifest {
   return {
     schemaVersion: OFFLINE_MANIFEST_VERSION,
     activeSttModelId: DEFAULT_SINHASPEECH_STT_MODEL.id,
-    models: [{ ...DEFAULT_SINHASPEECH_STT_MODEL }]
+    activeTranslateModelId: DEFAULT_NLLB_ONNX_TRANSLATE_MODEL.id,
+    models: [
+      { ...DEFAULT_SINHASPEECH_STT_MODEL },
+      { ...DEFAULT_NLLB_ONNX_TRANSLATE_MODEL }
+    ]
   };
 }
 

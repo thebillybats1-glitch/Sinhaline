@@ -1,0 +1,593 @@
+{
+  "model_label": "nllb-200-distilled-600m-int8-merged",
+  "csv_path": "tools\\eval\\eval_baseline_50.csv",
+  "overall": {
+    "count": 50,
+    "chrf_pp": 60.41,
+    "bleu": 38.13
+  },
+  "by_direction": {
+    "en->si": {
+      "count": 25,
+      "chrf_pp": 54.56,
+      "bleu": 23.13
+    },
+    "si->en": {
+      "count": 25,
+      "chrf_pp": 66.4,
+      "bleu": 49.19
+    }
+  },
+  "colombo_slang_subset": {
+    "count": 5,
+    "chrf_pp": 48.64,
+    "bleu": 27.76
+  },
+  "by_register": {
+    "colombo_slang": {
+      "count": 5,
+      "chrf_pp": 48.64,
+      "bleu": 27.76
+    },
+    "general": {
+      "count": 45,
+      "chrf_pp": 61.38,
+      "bleu": 39.18
+    }
+  },
+  "latency_ms_mean": 133.95,
+  "latency_ms_median": 132.81,
+  "latency_ms_p95": 209.88,
+  "rows": [
+    {
+      "index": 1,
+      "direction": "si->en",
+      "register_tag": "colombo_slang",
+      "source": "මීටරේට යන්න පුළුවන්ද?",
+      "reference": "Can we go by the meter?",
+      "hypothesis": "Can you get to the subway?",
+      "chrf_pp": 19.84,
+      "latency_ms": 139.76,
+      "gen_tokens": 9
+    },
+    {
+      "index": 2,
+      "direction": "si->en",
+      "register_tag": "general",
+      "source": "කොළඹ කොටුවට රුපියල් පන්සීයයි.",
+      "reference": "It is five hundred rupees to Colombo Fort.",
+      "hypothesis": "Five hundred rupees for the Colombo fort.",
+      "chrf_pp": 54.01,
+      "latency_ms": 173.96,
+      "gen_tokens": 12
+    },
+    {
+      "index": 3,
+      "direction": "si->en",
+      "register_tag": "general",
+      "source": "කරුණාකරලා මෙතනින් නවත්තන්න.",
+      "reference": "Please stop here.",
+      "hypothesis": "Please stop here.",
+      "chrf_pp": 100.0,
+      "latency_ms": 74.22,
+      "gen_tokens": 5
+    },
+    {
+      "index": 4,
+      "direction": "si->en",
+      "register_tag": "colombo_slang",
+      "source": "මේක කීයද?",
+      "reference": "How much is this?",
+      "hypothesis": "How much is this?",
+      "chrf_pp": 100.0,
+      "latency_ms": 89.82,
+      "gen_tokens": 6
+    },
+    {
+      "index": 5,
+      "direction": "si->en",
+      "register_tag": "general",
+      "source": "මිරිස් අඩුවෙන් දාන්න.",
+      "reference": "Put less chili.",
+      "hypothesis": "Put less of the butter.",
+      "chrf_pp": 41.81,
+      "latency_ms": 109.13,
+      "gen_tokens": 7
+    },
+    {
+      "index": 6,
+      "direction": "si->en",
+      "register_tag": "general",
+      "source": "බිල ගේන්න පුළුවන්ද?",
+      "reference": "Could you bring the bill?",
+      "hypothesis": "Can I get the bill?",
+      "chrf_pp": 36.64,
+      "latency_ms": 105.3,
+      "gen_tokens": 7
+    },
+    {
+      "index": 7,
+      "direction": "si->en",
+      "register_tag": "general",
+      "source": "වතුර බෝතලයක් දෙන්න.",
+      "reference": "Give me a bottle of water.",
+      "hypothesis": "Give me a bottle of water.",
+      "chrf_pp": 100.0,
+      "latency_ms": 131.59,
+      "gen_tokens": 9
+    },
+    {
+      "index": 8,
+      "direction": "si->en",
+      "register_tag": "general",
+      "source": "බොහොම ස්තූතියි.",
+      "reference": "Thank you very much.",
+      "hypothesis": "Thank you very much.",
+      "chrf_pp": 100.0,
+      "latency_ms": 88.65,
+      "gen_tokens": 6
+    },
+    {
+      "index": 9,
+      "direction": "si->en",
+      "register_tag": "general",
+      "source": "කොහෙද යන්නේ?",
+      "reference": "Where are you going?",
+      "hypothesis": "Where are you going?",
+      "chrf_pp": 100.0,
+      "latency_ms": 88.38,
+      "gen_tokens": 6
+    },
+    {
+      "index": 10,
+      "direction": "si->en",
+      "register_tag": "general",
+      "source": "දකුණට හැරෙන්න.",
+      "reference": "Turn right.",
+      "hypothesis": "Turn right.",
+      "chrf_pp": 100.0,
+      "latency_ms": 64.15,
+      "gen_tokens": 4
+    },
+    {
+      "index": 11,
+      "direction": "si->en",
+      "register_tag": "general",
+      "source": "වමට හැරෙන්න.",
+      "reference": "Turn left.",
+      "hypothesis": "Turn left.",
+      "chrf_pp": 100.0,
+      "latency_ms": 62.85,
+      "gen_tokens": 4
+    },
+    {
+      "index": 12,
+      "direction": "si->en",
+      "register_tag": "general",
+      "source": "කෙලින්ම යන්න.",
+      "reference": "Go straight.",
+      "hypothesis": "Go straight ahead.",
+      "chrf_pp": 77.25,
+      "latency_ms": 78.11,
+      "gen_tokens": 5
+    },
+    {
+      "index": 13,
+      "direction": "si->en",
+      "register_tag": "general",
+      "source": "මේක ටිකක් අඩු කරන්න පුළුවන්ද?",
+      "reference": "Can you reduce the price of this a little?",
+      "hypothesis": "Can you cut this down a little bit?",
+      "chrf_pp": 36.89,
+      "latency_ms": 141.39,
+      "gen_tokens": 10
+    },
+    {
+      "index": 14,
+      "direction": "si->en",
+      "register_tag": "general",
+      "source": "දුම්රිය ස්ථානය කොහෙද?",
+      "reference": "Where is the railway station?",
+      "hypothesis": "Where's the train station?",
+      "chrf_pp": 43.93,
+      "latency_ms": 117.92,
+      "gen_tokens": 8
+    },
+    {
+      "index": 15,
+      "direction": "si->en",
+      "register_tag": "general",
+      "source": "අද කාලගුණය හරිම රස්නෙයි.",
+      "reference": "The weather is very hot today.",
+      "hypothesis": "It's hot today.",
+      "chrf_pp": 35.51,
+      "latency_ms": 107.91,
+      "gen_tokens": 7
+    },
+    {
+      "index": 16,
+      "direction": "si->en",
+      "register_tag": "general",
+      "source": "මට කෝපි එකක් ඕනේ.",
+      "reference": "I want a coffee.",
+      "hypothesis": "I need a coffee.",
+      "chrf_pp": 56.47,
+      "latency_ms": 86.64,
+      "gen_tokens": 6
+    },
+    {
+      "index": 17,
+      "direction": "si->en",
+      "register_tag": "general",
+      "source": "සීනි නැතුව තේ එකක් දෙන්න.",
+      "reference": "Give me a tea without sugar.",
+      "hypothesis": "Give me a tea without sugar.",
+      "chrf_pp": 100.0,
+      "latency_ms": 114.87,
+      "gen_tokens": 8
+    },
+    {
+      "index": 18,
+      "direction": "si->en",
+      "register_tag": "general",
+      "source": "ගාල්ලට යන්න කොච්චර වෙලා යනවද?",
+      "reference": "How long does it take to go to Galle?",
+      "hypothesis": "How long does it take to get to the gallows?",
+      "chrf_pp": 69.37,
+      "latency_ms": 198.25,
+      "gen_tokens": 14
+    },
+    {
+      "index": 19,
+      "direction": "si->en",
+      "register_tag": "general",
+      "source": "මට සිංහල ටිකක් විතරයි තේරෙන්නේ.",
+      "reference": "I only understand a little Sinhala.",
+      "hypothesis": "I only understand a little bit of the language.",
+      "chrf_pp": 70.46,
+      "latency_ms": 159.27,
+      "gen_tokens": 11
+    },
+    {
+      "index": 20,
+      "direction": "si->en",
+      "register_tag": "general",
+      "source": "කරුණාකරලා ටිකක් හිමින් කියන්න.",
+      "reference": "Please speak a little slowly.",
+      "hypothesis": "Please say it slowly.",
+      "chrf_pp": 42.45,
+      "latency_ms": 108.6,
+      "gen_tokens": 7
+    },
+    {
+      "index": 21,
+      "direction": "si->en",
+      "register_tag": "general",
+      "source": "ළඟම ඖෂධහල කොහෙද?",
+      "reference": "Where is the nearest pharmacy?",
+      "hypothesis": "Where's the nearest pharmacy?",
+      "chrf_pp": 79.89,
+      "latency_ms": 146.35,
+      "gen_tokens": 10
+    },
+    {
+      "index": 22,
+      "direction": "si->en",
+      "register_tag": "general",
+      "source": "මට කාඩ් එකෙන් ගෙවන්න පුළුවන්ද?",
+      "reference": "Can I pay by card?",
+      "hypothesis": "Can I pay with the card?",
+      "chrf_pp": 57.3,
+      "latency_ms": 118.14,
+      "gen_tokens": 8
+    },
+    {
+      "index": 23,
+      "direction": "si->en",
+      "register_tag": "general",
+      "source": "විනාඩි පහක් ඉන්න පුළුවන්ද?",
+      "reference": "Can you wait five minutes?",
+      "hypothesis": "Can you wait five minutes?",
+      "chrf_pp": 100.0,
+      "latency_ms": 107.98,
+      "gen_tokens": 7
+    },
+    {
+      "index": 24,
+      "direction": "si->en",
+      "register_tag": "general",
+      "source": "මේ බස් එක මහනුවරට යනවද?",
+      "reference": "Does this bus go to Kandy?",
+      "hypothesis": "Is this bus going to the city?",
+      "chrf_pp": 43.34,
+      "latency_ms": 136.57,
+      "gen_tokens": 9
+    },
+    {
+      "index": 25,
+      "direction": "si->en",
+      "register_tag": "general",
+      "source": "ඔබට කොහොමද?",
+      "reference": "How are you?",
+      "hypothesis": "How are you?",
+      "chrf_pp": 100.0,
+      "latency_ms": 74.16,
+      "gen_tokens": 5
+    },
+    {
+      "index": 26,
+      "direction": "en->si",
+      "register_tag": "colombo_slang",
+      "source": "Can we go by the meter?",
+      "reference": "මීටරේට යන්න පුළුවන්ද?",
+      "hypothesis": "අපිට මීටරයට යන්න පුළුවන්ද?",
+      "chrf_pp": 73.03,
+      "latency_ms": 132.48,
+      "gen_tokens": 9
+    },
+    {
+      "index": 27,
+      "direction": "en->si",
+      "register_tag": "general",
+      "source": "Please stop right here.",
+      "reference": "කරුණාකරලා මෙතනින් නවත්තන්න.",
+      "hypothesis": "කරුණාකරලා මෙතන නවත්තන්න.",
+      "chrf_pp": 71.23,
+      "latency_ms": 143.93,
+      "gen_tokens": 10
+    },
+    {
+      "index": 28,
+      "direction": "en->si",
+      "register_tag": "colombo_slang",
+      "source": "How much is this?",
+      "reference": "මේක කීයද?",
+      "hypothesis": "මේක කොච්චරද?",
+      "chrf_pp": 29.81,
+      "latency_ms": 78.61,
+      "gen_tokens": 5
+    },
+    {
+      "index": 29,
+      "direction": "en->si",
+      "register_tag": "general",
+      "source": "Could I get the bill, please?",
+      "reference": "බිල ගේන්න පුළුවන්ද?",
+      "hypothesis": "මට බිල දෙන්න පුලුවන්ද?",
+      "chrf_pp": 39.04,
+      "latency_ms": 120.43,
+      "gen_tokens": 8
+    },
+    {
+      "index": 30,
+      "direction": "en->si",
+      "register_tag": "general",
+      "source": "One bottle of cold water, please.",
+      "reference": "සීතල වතුර බෝතලයක් දෙන්න.",
+      "hypothesis": "සීතල වතුර බෝතලයක්, කරුණාකරලා.",
+      "chrf_pp": 64.01,
+      "latency_ms": 228.52,
+      "gen_tokens": 16
+    },
+    {
+      "index": 31,
+      "direction": "en->si",
+      "register_tag": "general",
+      "source": "Not too spicy, please.",
+      "reference": "මිරිස් අඩුවෙන් දාන්න.",
+      "hypothesis": "ගොඩක් කුළුබඩුවක් නැතුව, කරුණාකරලා.",
+      "chrf_pp": 10.58,
+      "latency_ms": 199.61,
+      "gen_tokens": 14
+    },
+    {
+      "index": 32,
+      "direction": "en->si",
+      "register_tag": "general",
+      "source": "Thank you very much.",
+      "reference": "බොහොම ස්තූතියි.",
+      "hypothesis": "බොහොම ස්තුතියි.",
+      "chrf_pp": 58.26,
+      "latency_ms": 76.64,
+      "gen_tokens": 5
+    },
+    {
+      "index": 33,
+      "direction": "en->si",
+      "register_tag": "general",
+      "source": "Where is the train station?",
+      "reference": "දුම්රිය ස්ථානය කොහෙද?",
+      "hypothesis": "කෝච්චිය කොහෙද?",
+      "chrf_pp": 34.6,
+      "latency_ms": 86.97,
+      "gen_tokens": 6
+    },
+    {
+      "index": 34,
+      "direction": "en->si",
+      "register_tag": "general",
+      "source": "Turn left at the next junction.",
+      "reference": "ඊළඟ හන්දියෙන් වමට හැරෙන්න.",
+      "hypothesis": "ඊළඟ පාරේ වමට හැරෙන්න.",
+      "chrf_pp": 52.26,
+      "latency_ms": 144.23,
+      "gen_tokens": 10
+    },
+    {
+      "index": 35,
+      "direction": "en->si",
+      "register_tag": "general",
+      "source": "Go straight ahead.",
+      "reference": "කෙලින්ම ඉදිරියට යන්න.",
+      "hypothesis": "කෙලින්ම යන්න.",
+      "chrf_pp": 47.67,
+      "latency_ms": 87.58,
+      "gen_tokens": 6
+    },
+    {
+      "index": 36,
+      "direction": "en->si",
+      "register_tag": "general",
+      "source": "How far is Colombo Fort from here?",
+      "reference": "මෙතන ඉඳන් කොළඹ කොටුවට කොච්චර දුරද?",
+      "hypothesis": "කොලොම්බෝ ෆෝට් කොතරම් දුරද?",
+      "chrf_pp": 19.96,
+      "latency_ms": 191.07,
+      "gen_tokens": 13
+    },
+    {
+      "index": 37,
+      "direction": "en->si",
+      "register_tag": "general",
+      "source": "Can I pay by credit card?",
+      "reference": "මට ක්‍රෙඩිට් කාඩ් එකෙන් ගෙවන්න පුළුවන්ද?",
+      "hypothesis": "මට ක් රෙඩිට් කාඩ් එකෙන් ගෙවන්න පුළුවන්ද?",
+      "chrf_pp": 86.08,
+      "latency_ms": 210.6,
+      "gen_tokens": 15
+    },
+    {
+      "index": 38,
+      "direction": "en->si",
+      "register_tag": "general",
+      "source": "Please wait five minutes.",
+      "reference": "කරුණාකරලා විනාඩි පහක් ඉන්න.",
+      "hypothesis": "කරුණාකරලා විනාඩි පහක් ඉන්න.",
+      "chrf_pp": 100.0,
+      "latency_ms": 161.63,
+      "gen_tokens": 11
+    },
+    {
+      "index": 39,
+      "direction": "en->si",
+      "register_tag": "general",
+      "source": "I am looking for a good hotel.",
+      "reference": "මම හොඳ හෝටලයක් හොයනවා.",
+      "hypothesis": "මම හොයන්නේ හොඳ හෝටලයක්.",
+      "chrf_pp": 58.81,
+      "latency_ms": 148.53,
+      "gen_tokens": 10
+    },
+    {
+      "index": 40,
+      "direction": "en->si",
+      "register_tag": "general",
+      "source": "What time does the bus leave?",
+      "reference": "බස් එක කීයටද පිටත් වෙන්නේ?",
+      "hypothesis": "බස් එක යන්නෙ කොයි පැයේද?",
+      "chrf_pp": 26.26,
+      "latency_ms": 161.25,
+      "gen_tokens": 10
+    },
+    {
+      "index": 41,
+      "direction": "en->si",
+      "register_tag": "general",
+      "source": "I only speak a little Sinhala.",
+      "reference": "මට සිංහල ටිකක් විතරයි කතා කරන්න පුළුවන්.",
+      "hypothesis": "මම සිංහල කතා කරන්නේ ටිකක් විතර.",
+      "chrf_pp": 42.95,
+      "latency_ms": 134.96,
+      "gen_tokens": 9
+    },
+    {
+      "index": 42,
+      "direction": "en->si",
+      "register_tag": "general",
+      "source": "Please speak slowly.",
+      "reference": "කරුණාකරලා හිමින් කතා කරන්න.",
+      "hypothesis": "කරුණාකරලා හෙමින් කතා කරන්න.",
+      "chrf_pp": 78.48,
+      "latency_ms": 151.53,
+      "gen_tokens": 10
+    },
+    {
+      "index": 43,
+      "direction": "en->si",
+      "register_tag": "general",
+      "source": "Where can I buy a SIM card?",
+      "reference": "මට සිම් කාඩ් එකක් ගන්න පුළුවන් කොහෙන්ද?",
+      "hypothesis": "මට SIM කාඩ් එකක් කොහෙන්ද ගන්න පුළුවන්?",
+      "chrf_pp": 63.37,
+      "latency_ms": 195.63,
+      "gen_tokens": 13
+    },
+    {
+      "index": 44,
+      "direction": "en->si",
+      "register_tag": "general",
+      "source": "Two cups of tea with milk, please.",
+      "reference": "කිරි තේ කෝප්ප දෙකක් දෙන්න.",
+      "hypothesis": "තේ කෝප්ප දෙකක් කිරි එක්ක, කරුණාකරලා.",
+      "chrf_pp": 54.14,
+      "latency_ms": 209.01,
+      "gen_tokens": 15
+    },
+    {
+      "index": 45,
+      "direction": "en->si",
+      "register_tag": "general",
+      "source": "Is the Wi-Fi working here?",
+      "reference": "මෙතන වයිෆයි වැඩ කරනවද?",
+      "hypothesis": "වයිෆයි වැඩ කරනවද?",
+      "chrf_pp": 79.83,
+      "latency_ms": 133.14,
+      "gen_tokens": 9
+    },
+    {
+      "index": 46,
+      "direction": "en->si",
+      "register_tag": "colombo_slang",
+      "source": "How much for one kilogram of mangoes?",
+      "reference": "අඹ කිලෝ එකක් කීයද?",
+      "hypothesis": "කිලෝග් රෑම් එකක් මෑන්ගෝ වලට කොච්චරද?",
+      "chrf_pp": 22.16,
+      "latency_ms": 219.64,
+      "gen_tokens": 16
+    },
+    {
+      "index": 47,
+      "direction": "en->si",
+      "register_tag": "general",
+      "source": "I need to go to the airport.",
+      "reference": "මට ගුවන්තොටුපළට යන්න ඕනේ.",
+      "hypothesis": "මට ගුවන් තොටුපොළට යන්න වෙනවා.",
+      "chrf_pp": 56.09,
+      "latency_ms": 186.55,
+      "gen_tokens": 13
+    },
+    {
+      "index": 48,
+      "direction": "en->si",
+      "register_tag": "general",
+      "source": "Good morning, how are you?",
+      "reference": "සුබ උදෑසනක්, ඔබට කොහොමද?",
+      "hypothesis": "සුබ උදෑසනක්, කොහොමද ඔයාට?",
+      "chrf_pp": 64.46,
+      "latency_ms": 171.71,
+      "gen_tokens": 12
+    },
+    {
+      "index": 49,
+      "direction": "en->si",
+      "register_tag": "general",
+      "source": "Excuse me, where is the restroom?",
+      "reference": "සමාවෙන්න, වැසිකිළිය කොහෙද?",
+      "hypothesis": "සමාවෙන්න, ටොයිලට් එක කොහෙද?",
+      "chrf_pp": 51.35,
+      "latency_ms": 171.29,
+      "gen_tokens": 12
+    },
+    {
+      "index": 50,
+      "direction": "en->si",
+      "register_tag": "general",
+      "source": "That is too expensive.",
+      "reference": "ඒක ගොඩක් ගණන් වැඩියි.",
+      "hypothesis": "ඒක ගොඩක් මිල අධිකයි.",
+      "chrf_pp": 37.1,
+      "latency_ms": 128.13,
+      "gen_tokens": 9
+    }
+  ]
+}

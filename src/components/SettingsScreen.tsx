@@ -432,10 +432,29 @@ export function SettingsScreen({
     resolveDefaultTranslateModel(translateOverview?.supportedRuntimes ?? []);
   const displayTranslateModel =
     translateOverview?.activeModel ?? effectiveDefaultTranslateModel;
-  const displayTranslateComingSoon = isComingSoonTranslateRuntime(
-    displayTranslateModel.runtime,
-    translateOverview?.supportedRuntimes ?? []
-  );
+  const displayTranslateComingSoon =
+    translateOverview?.activeRuntimeComingSoon ??
+    isComingSoonTranslateRuntime(
+      displayTranslateModel.runtime,
+      translateOverview?.supportedRuntimes ?? []
+    );
+  const layer2State = translateOverview?.layer2State ?? "phrasebook-active";
+  const layer2BadgeLabel =
+    layer2State === "loaded"
+      ? "Loaded"
+      : layer2State === "ready"
+        ? "Ready"
+        : layer2State === "incompatible"
+          ? "Incompatible Model"
+          : layer2State === "coming-soon"
+            ? "Runtime coming soon"
+            : "Phrasebook Active";
+  const layer2BadgeColorClass =
+    layer2State === "incompatible"
+      ? "text-[var(--accent-alert)]"
+      : layer2State === "coming-soon"
+        ? "text-[var(--text-sec)]"
+        : "text-[var(--green)]";
   const showComingSoonNllbOnnxSlot = Boolean(
     translateOverview &&
       isComingSoonTranslateRuntime("nllb-onnx", translateOverview.supportedRuntimes) &&
@@ -939,19 +958,9 @@ export function SettingsScreen({
               <span>Offline Translation</span>
             </div>
             <span
-              className={`rounded-full bg-[var(--bg-card-2)] px-2.5 py-0.5 text-[11px] font-semibold ${
-                translateOverview?.activeModelInstalled && !translateOverview.activeRuntimeSupported
-                  ? "text-[var(--accent-score)]"
-                  : "text-[var(--green)]"
-              }`}
+              className={`rounded-full bg-[var(--bg-card-2)] px-2.5 py-0.5 text-[11px] font-semibold ${layer2BadgeColorClass}`}
             >
-              {translateOverview?.activeModelInstalled && translateOverview.activeRuntimeSupported
-                ? translateOverview.loadedFilename === translateOverview.activeModel?.filename
-                  ? "Loaded (Layer 2)"
-                  : "Layer 2 Ready"
-                : translateOverview?.activeModelInstalled
-                  ? "Incompatible Model"
-                  : "Phrasebook Active"}
+              {layer2BadgeLabel}
             </span>
           </div>
 
@@ -966,7 +975,7 @@ export function SettingsScreen({
 
           {!translateOverview?.supported ? (
             <p className="text-xs leading-relaxed text-[var(--text-sec)]">
-              Layer 2 pluggable local models (<span className="font-mono">NLLB-200-distilled-600M</span>, fine-tuned <span className="font-mono">GGUF</span>, or <span className="font-mono">LiteRT-LM</span>) load from <span className="font-mono">filesDir/models/manifest.json</span> inside the Android APK.
+              Layer 2 pluggable local models (<span className="font-mono">NLLB-200-distilled-600M</span> ONNX, fine-tuned <span className="font-mono">GGUF</span>, or <span className="font-mono">Experimental (LiteRT-LM)</span>) load from <span className="font-mono">filesDir/models/manifest.json</span> inside the Android APK.
             </p>
           ) : (
             <div className="space-y-2.5">
@@ -975,9 +984,14 @@ export function SettingsScreen({
                   <p className="font-semibold text-[var(--text)]">
                     Layer 2: {displayTranslateModel.name}
                   </p>
-                  {displayTranslateComingSoon && (
-                    <span className="rounded-full border border-[var(--border-strong)] bg-[var(--bg-card)] px-2 py-0.5 text-[10px] font-semibold text-[var(--accent-score)]">
-                      Coming soon
+                  {layer2State === "coming-soon" && (
+                    <span className="rounded-full border border-[var(--border-strong)] bg-[var(--bg-card)] px-2 py-0.5 text-[10px] font-semibold text-[var(--text-sec)]">
+                      Runtime coming soon
+                    </span>
+                  )}
+                  {layer2State === "incompatible" && (
+                    <span className="rounded-full border border-[var(--accent-alert)]/40 bg-[var(--bg-card)] px-2 py-0.5 text-[10px] font-semibold text-[var(--accent-alert)]">
+                      Incompatible Model
                     </span>
                   )}
                 </div>
@@ -989,16 +1003,16 @@ export function SettingsScreen({
                 </p>
                 <p className="text-[11px] text-[var(--text-muted)]">
                   Status:{" "}
-                  {displayTranslateComingSoon
-                    ? "Runtime coming soon — manifest and UI are ready for the fine-tuned NLLB ONNX model"
-                    : translateOverview.activeModelInstalled
-                      ? !translateOverview.activeRuntimeSupported
-                        ? `Installed, but runtime '${translateOverview.activeModel?.runtime}' is not linked (linked: ${translateOverview.supportedRuntimes.join(", ") || "none"})`
-                        : translateOverview.loadedFilename ===
-                          translateOverview.activeModel?.filename
-                          ? "Loaded in memory"
-                          : "Installed in filesDir/models"
-                      : `Not installed — import or download a model for linked runtime (${translateOverview.supportedRuntimes.join(", ") || "none"})`}
+                  {layer2State === "incompatible"
+                    ? translateOverview.activeModelIncompatibleReason ??
+                      `Runtime '${translateOverview.activeModel?.runtime}' is not supported in this build. Your file is kept on disk.`
+                    : layer2State === "coming-soon"
+                      ? "Runtime coming soon — NLLB-200 ONNX backend is not linked yet. Layer 1 phrasebook remains active."
+                      : layer2State === "loaded"
+                        ? "Loaded in memory"
+                        : layer2State === "ready"
+                          ? "Ready — installed in filesDir/models"
+                          : "Not installed — Layer 1 phrasebook is active. Import a model file when ready."}
                 </p>
               </div>
 
@@ -1037,6 +1051,11 @@ export function SettingsScreen({
                         model.runtime,
                         translateOverview.supportedRuntimes
                       );
+                      const isIncompatible = model.compatibilityStatus === "incompatible";
+                      const isRuntimeLinked = translateOverview.supportedRuntimes.includes(
+                        model.runtime as never
+                      );
+                      const showActiveBadge = isActive && isInstalledFile && isRuntimeLinked && !isIncompatible;
                       const sizeLabel = formatMb(diskSize ?? model.sizeBytes);
                       return (
                         <div
@@ -1052,14 +1071,19 @@ export function SettingsScreen({
                               <p className="truncate font-semibold text-[var(--text)]">
                                 {model.name}
                               </p>
-                              {isActive && (
+                              {showActiveBadge && (
                                 <span className="rounded-full bg-[var(--cta-bg)] px-2 py-0.5 text-[10px] font-semibold text-[var(--cta-text)]">
                                   Active
                                 </span>
                               )}
+                              {isIncompatible && (
+                                <span className="rounded-full bg-[var(--bg-card-2)] px-2 py-0.5 text-[10px] font-semibold text-[var(--accent-alert)]">
+                                  Incompatible Model
+                                </span>
+                              )}
                               {isComingSoon && (
-                                <span className="rounded-full bg-[var(--bg-card-2)] px-2 py-0.5 text-[10px] font-semibold text-[var(--accent-score)]">
-                                  Coming soon
+                                <span className="rounded-full bg-[var(--bg-card-2)] px-2 py-0.5 text-[10px] font-semibold text-[var(--text-sec)]">
+                                  Runtime coming soon
                                 </span>
                               )}
                               <span
@@ -1077,7 +1101,7 @@ export function SettingsScreen({
                               {sizeLabel ? ` · ${sizeLabel}` : ""}
                             </p>
                           </div>
-                          {!isActive && isInstalledFile && (
+                          {!isActive && isInstalledFile && isRuntimeLinked && !isIncompatible && (
                             <button
                               type="button"
                               disabled={Boolean(translateModelBusy)}
@@ -1094,8 +1118,11 @@ export function SettingsScreen({
                 </div>
               )}
 
-              {!translateOverview.nativeBackendReady && translateOverview.backendNote && (
-                <p className="rounded-[var(--radius-sm)] border border-[var(--border-strong)] bg-[var(--bg-card-2)] p-2.5 text-xs text-[var(--accent-score)]">
+              {!translateOverview.nativeBackendReady &&
+                translateOverview.backendNote &&
+                layer2State !== "coming-soon" &&
+                layer2State !== "incompatible" && (
+                <p className="rounded-[var(--radius-sm)] border border-[var(--border-strong)] bg-[var(--bg-card-2)] p-2.5 text-xs text-[var(--text-sec)]">
                   {translateOverview.backendNote}
                 </p>
               )}
@@ -1146,7 +1173,7 @@ export function SettingsScreen({
                   className="inline-flex min-h-10 flex-1 items-center justify-center gap-1.5 rounded-[var(--radius-pill)] border border-[var(--border-strong)] bg-[var(--bg-card-2)] px-3 text-xs font-semibold text-[var(--text)] hover:bg-[var(--nav-active-bg)] disabled:opacity-50"
                 >
                   <FolderOpen className="h-4 w-4" />
-                  <span>Import NLLB / GGUF / .litertlm</span>
+                  <span>Import NLLB / Experimental (.litertlm)</span>
                 </button>
 
                 {translateOverview.activeModelInstalled &&

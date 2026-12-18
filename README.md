@@ -38,7 +38,19 @@ npm run cap:sync
 cd android && ./gradlew assembleDebug
 ```
 
-Prebuilt debug APKs are placed in [`releases/`](releases/).
+Prebuilt debug APKs are placed in [`releases/`](releases/). Release builds target `arm64-v8a` only.
+
+## Pinned Native & Runtime Versions
+
+| Component | Version / Status |
+| :--- | :--- |
+| `com.microsoft.onnxruntime:onnxruntime-android` | `1.20.0` |
+| `com.google.ai.edge.litertlm:litertlm-android` | `0.20.1` *(optional / experimental)* |
+| `google/sentencepiece` (SentencePiece Lite amalgamated) | `v0.2.3` (`flatc v25.12.19`) |
+| `sherpa-onnx.aar` | Bundled in `android/app/libs/` *(live VAD/diarization + Whisper ONNX)* |
+| `whisper.cpp` | *Deferred pending Phase D SinhaSpeech WER comparison* |
+| Android NDK | `28.0.13004108` |
+| CMake | `3.22.1` |
 
 ## Documentation
 
