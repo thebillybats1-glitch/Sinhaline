@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { BookOpen, Plus, Search, Trash2, X } from "lucide-react";
 import {
   COLOMBO_SLANG_CORPUS,
@@ -209,21 +209,21 @@ export function PhrasebookDrawer({
         role="dialog"
         aria-modal="true"
         aria-label="Offline Phrasebook"
-        className="flex max-h-[85vh] w-full max-w-lg flex-col rounded-t-[var(--radius-md)] border border-[var(--border)] bg-[var(--bg-elev)] shadow-xl sm:rounded-[var(--radius-md)]"
+        className="flex max-h-[88vh] w-full max-w-lg flex-col rounded-t-[20px] bg-[var(--bg-elev)] shadow-xl sm:rounded-[20px]"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
-        <div className="flex items-center justify-between border-b border-[var(--border)] px-4 py-3">
-          <div className="flex items-center gap-2.5">
-            <div className="flex h-9 w-9 items-center justify-center rounded-[var(--radius-xs)] bg-[var(--bg-card-2)] text-[var(--accent-primary)]">
-              <BookOpen className="h-4.5 w-4.5" />
+        <div className="flex items-center justify-between px-4 pt-4 pb-3">
+          <div className="flex items-center gap-3">
+            <div className="flex h-10 w-10 items-center justify-center rounded-[var(--radius-sm)] bg-[var(--bg-card-2)] text-[var(--text-sec)]">
+              <BookOpen className="h-5 w-5" aria-hidden="true" />
             </div>
             <div>
               <h2 className="text-base font-semibold text-[var(--text)]">
-                Offline Phrasebook
+                Phrasebook
               </h2>
-              <p className="text-xs text-[var(--text-sec)]">
-                {filteredEntries.length} phrase{filteredEntries.length === 1 ? "" : "s"} · tap to show or read aloud
+              <p className="text-xs text-[var(--text-muted)]">
+                {filteredEntries.length} phrase{filteredEntries.length === 1 ? "" : "s"} · tap to show or speak
               </p>
             </div>
           </div>
@@ -232,9 +232,9 @@ export function PhrasebookDrawer({
               <button
                 type="button"
                 onClick={() => setShowAddSlang((v) => !v)}
-                className="inline-flex h-8 items-center gap-1 rounded-[var(--radius-pill)] border border-[var(--border-strong)] bg-[var(--bg-card-2)] px-2.5 text-xs font-semibold text-[var(--text)] hover:bg-[var(--nav-active-bg)]"
+                className="inline-flex min-h-11 items-center gap-1.5 rounded-[var(--radius-pill)] bg-[var(--bg-card)] px-3 text-xs font-semibold text-[var(--text)] transition-colors hover:bg-[var(--bg-card-2)]"
               >
-                <Plus className="h-3.5 w-3.5" />
+                <Plus className="h-4 w-4" />
                 <span>Add Slang</span>
               </button>
             )}
@@ -242,7 +242,7 @@ export function PhrasebookDrawer({
               type="button"
               onClick={onClose}
               aria-label="Close phrasebook"
-              className="flex h-10 w-10 items-center justify-center rounded-[var(--radius-sm)] text-[var(--text-sec)] hover:bg-[var(--bg-card-2)]"
+              className="flex h-12 w-12 items-center justify-center rounded-full text-[var(--text-sec)] transition-colors hover:bg-[var(--bg-card)] hover:text-[var(--text)]"
             >
               <X className="h-5 w-5" />
             </button>
@@ -264,7 +264,7 @@ export function PhrasebookDrawer({
               setNewEnglish("");
               setShowAddSlang(false);
             }}
-            className="space-y-2 border-b border-[var(--border)] bg-[var(--bg-card-2)] px-4 py-3"
+            className="mx-4 mb-3 space-y-2 rounded-[var(--radius-md)] bg-[var(--bg-card)] p-3"
           >
             <div className="grid grid-cols-2 gap-2">
               <input
@@ -273,7 +273,7 @@ export function PhrasebookDrawer({
                 onChange={(e) => setNewSinglish(e.target.value)}
                 placeholder="Singlish (e.g. shape)"
                 aria-label="Custom slang Singlish"
-                className="min-h-9 rounded-[var(--radius-xs)] border border-[var(--border-strong)] bg-[var(--bg-card)] px-2.5 text-xs text-[var(--text)]"
+                className="min-h-11 rounded-[var(--radius-sm)] bg-[var(--bg-card-2)] px-3 text-sm text-[var(--text)] placeholder:text-[var(--text-muted)]"
               />
               <input
                 type="text"
@@ -281,7 +281,7 @@ export function PhrasebookDrawer({
                 onChange={(e) => setNewSinhala(e.target.value)}
                 placeholder="Sinhala (optional)"
                 aria-label="Custom slang Sinhala"
-                className="font-sinhala min-h-9 rounded-[var(--radius-xs)] border border-[var(--border-strong)] bg-[var(--bg-card)] px-2.5 text-xs text-[var(--text)]"
+                className="font-sinhala min-h-11 rounded-[var(--radius-sm)] bg-[var(--bg-card-2)] px-3 text-sm text-[var(--text)] placeholder:text-[var(--text-muted)]"
               />
             </div>
             <div className="flex gap-2">
@@ -291,12 +291,12 @@ export function PhrasebookDrawer({
                 onChange={(e) => setNewEnglish(e.target.value)}
                 placeholder="English meaning"
                 aria-label="Custom slang English meaning"
-                className="min-h-9 flex-1 rounded-[var(--radius-xs)] border border-[var(--border-strong)] bg-[var(--bg-card)] px-2.5 text-xs text-[var(--text)]"
+                className="min-h-11 flex-1 rounded-[var(--radius-sm)] bg-[var(--bg-card-2)] px-3 text-sm text-[var(--text)] placeholder:text-[var(--text-muted)]"
               />
               <button
                 type="submit"
                 disabled={!newEnglish.trim() || (!newSinhala.trim() && !newSinglish.trim())}
-                className="min-h-9 rounded-[var(--radius-pill)] bg-[var(--cta-bg)] px-3.5 text-xs font-semibold text-[var(--cta-text)] disabled:opacity-50"
+                className="min-h-11 rounded-[var(--radius-pill)] bg-[var(--accent-primary)] px-4 text-sm font-semibold text-[var(--accent-on-primary)] disabled:opacity-45"
               >
                 Save
               </button>
@@ -305,25 +305,25 @@ export function PhrasebookDrawer({
         )}
 
         {/* Search + Category Chips */}
-        <div className="space-y-2.5 border-b border-[var(--border)] px-4 py-3">
+        <div className="space-y-2.5 px-4 pb-3">
           <div className="relative">
-            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--text-muted)]" />
+            <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--text-muted)]" />
             <input
               type="search"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Search English, Sinhala, or Singlish..."
               aria-label="Search offline phrasebook"
-              className="min-h-11 w-full rounded-[var(--radius-sm)] border border-[var(--border-strong)] bg-[var(--bg-card)] pl-9 pr-9 text-sm text-[var(--text)] focus:border-[var(--accent-primary)] focus:outline-none"
+              className="min-h-12 w-full rounded-[var(--radius-pill)] bg-[var(--bg-card)] pl-10 pr-11 text-base text-[var(--text)] placeholder:text-[var(--text-muted)] focus:outline-2 focus:outline-[var(--accent-primary)]"
             />
             {searchQuery && (
               <button
                 type="button"
                 onClick={() => setSearchQuery("")}
                 aria-label="Clear search"
-                className="absolute right-2 top-1/2 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-[var(--radius-xs)] text-[var(--text-muted)] hover:bg-[var(--bg-card-2)] hover:text-[var(--text)]"
+                className="absolute right-1.5 top-1/2 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full text-[var(--text-muted)] hover:bg-[var(--bg-card-2)] hover:text-[var(--text)]"
               >
-                <X className="h-3.5 w-3.5" />
+                <X className="h-4 w-4" />
               </button>
             )}
           </div>
@@ -331,7 +331,7 @@ export function PhrasebookDrawer({
           <div
             role="tablist"
             aria-label="Phrasebook categories"
-            className="flex items-center gap-1.5 overflow-x-auto pb-0.5"
+            className="no-scrollbar flex items-center gap-1.5 overflow-x-auto pb-0.5"
           >
             {PHRASEBOOK_CATEGORIES.map((cat) => {
               const active = selectedCategory === cat.id;
@@ -342,10 +342,10 @@ export function PhrasebookDrawer({
                   role="tab"
                   aria-selected={active}
                   onClick={() => setSelectedCategory(cat.id)}
-                  className={`min-h-8 shrink-0 rounded-[var(--radius-pill)] px-3 text-xs font-semibold transition ${
+                  className={`min-h-10 shrink-0 rounded-[var(--radius-pill)] px-3.5 text-sm font-semibold transition-colors duration-150 ${
                     active
-                      ? "bg-[var(--cta-bg)] text-[var(--cta-text)]"
-                      : "border border-[var(--border)] bg-[var(--bg-card-2)] text-[var(--text-sec)] hover:bg-[var(--nav-active-bg)]"
+                      ? "bg-[var(--accent-primary)] text-[var(--accent-on-primary)]"
+                      : "bg-[var(--bg-card)] text-[var(--text-sec)] hover:bg-[var(--bg-card-2)] hover:text-[var(--text)]"
                   }`}
                 >
                   {cat.label}
@@ -356,16 +356,16 @@ export function PhrasebookDrawer({
         </div>
 
         {/* Phrase List */}
-        <div className="flex-1 space-y-2 overflow-y-auto px-4 py-3 pb-[max(1.25rem,env(safe-area-inset-bottom))]">
+        <div className="feed-scroll flex-1 space-y-2.5 px-4 py-2 pb-[max(1.25rem,env(safe-area-inset-bottom))]">
           {userSlangEntries.length > 0 && selectedCategory === "all" && !searchQuery && (
-            <div className="space-y-1.5 pb-1">
-              <p className="text-[11px] font-semibold uppercase tracking-wide text-[var(--text-muted)]">
+            <div className="space-y-2 pb-2">
+              <p className="px-1 text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
                 My Slang Memory ({userSlangEntries.length})
               </p>
               {userSlangEntries.map((item) => (
                 <div
                   key={item.id}
-                  className="flex items-center justify-between gap-2 rounded-[var(--radius-md)] border border-[var(--border-strong)] bg-[var(--bg-card)] p-2.5"
+                  className="flex items-center justify-between gap-2 rounded-[var(--radius-md)] bg-[var(--bg-card)] p-3"
                 >
                   <button
                     type="button"
@@ -380,14 +380,14 @@ export function PhrasebookDrawer({
                     }}
                     className="flex-1 text-left"
                   >
-                    <p className="text-sm font-semibold text-[var(--text)]">
+                    <p className="text-base font-semibold text-[var(--text)]">
                       {item.english}
                     </p>
-                    <p className="font-sinhala text-sm text-[var(--accent-primary)]">
+                    <p className="font-sinhala mt-0.5 text-base text-[var(--text-sec)]">
                       {item.sinhala || item.singlish}
                     </p>
                     {showSinglish && item.singlish && (
-                      <p className="text-xs italic text-[var(--text-sec)]">
+                      <p className="mt-0.5 text-sm italic text-[var(--text-muted)]">
                         {item.singlish}
                       </p>
                     )}
@@ -397,21 +397,22 @@ export function PhrasebookDrawer({
                       type="button"
                       onClick={() => void onDeleteUserSlang(item.id)}
                       aria-label={`Delete custom slang ${item.singlish || item.sinhala}`}
-                      className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[var(--radius-xs)] text-[var(--text-muted)] hover:bg-[var(--bg-card-2)] hover:text-[var(--accent-alert)]"
+                      className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full text-[var(--text-muted)] hover:bg-[var(--bg-card-2)] hover:text-[var(--accent-alert)]"
                     >
-                      <Trash2 className="h-3.5 w-3.5" />
+                      <Trash2 className="h-4 w-4" />
                     </button>
                   )}
                 </div>
               ))}
             </div>
           )}
+
           {filteredEntries.length === 0 ? (
-            <div className="rounded-[var(--radius-md)] border border-dashed border-[var(--border-strong)] bg-[var(--bg-card)] p-6 text-center">
-              <p className="text-sm font-medium text-[var(--text)]">
+            <div className="rounded-[var(--radius-lg)] bg-[var(--bg-card)] p-6 text-center">
+              <p className="text-base font-semibold text-[var(--text)]">
                 No matching phrases
               </p>
-              <p className="mt-1 text-xs text-[var(--text-sec)]">
+              <p className="mt-1 text-sm text-[var(--text-sec)]">
                 Try another English, Sinhala, or Singlish keyword or switch category.
               </p>
               {(selectedCategory !== "all" || searchQuery) && (
@@ -421,7 +422,7 @@ export function PhrasebookDrawer({
                     setSelectedCategory("all");
                     setSearchQuery("");
                   }}
-                  className="mt-3 rounded-[var(--radius-pill)] border border-[var(--border-strong)] bg-[var(--bg-card-2)] px-3 py-1.5 text-xs font-semibold text-[var(--text)] hover:bg-[var(--nav-active-bg)]"
+                  className="mt-4 min-h-11 rounded-[var(--radius-pill)] bg-[var(--bg-card-2)] px-4 text-sm font-semibold text-[var(--text)]"
                 >
                   Reset filters
                 </button>
@@ -436,21 +437,24 @@ export function PhrasebookDrawer({
                   onSelectPhrase(phraseEntryToSuggestedReply(entry));
                   onClose();
                 }}
-                className="w-full rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--bg-card)] p-3 text-left shadow-xs transition hover:border-[var(--border-strong)] hover:bg-[var(--bg-card-2)] active:scale-[0.99]"
+                className="w-full rounded-[var(--radius-md)] bg-[var(--bg-card)] p-3.5 text-left transition-all duration-150 hover:bg-[var(--bg-card-2)] active:scale-[0.99]"
               >
                 <div className="flex items-start justify-between gap-2">
-                  <p className="text-sm font-semibold text-[var(--text)]">
+                  <p className="text-base font-semibold leading-snug text-[var(--text)]">
                     {entry.english}
                   </p>
-                  <span className="shrink-0 rounded-full bg-[var(--bg-card-2)] px-2 py-0.5 text-[10px] font-medium text-[var(--text-sec)]">
+                  <span className="shrink-0 rounded-[var(--radius-pill)] bg-[var(--bg-card-2)] px-2.5 py-0.5 text-xs font-medium text-[var(--text-sec)]">
                     {CATEGORY_LABEL_MAP[entry.category]}
                   </span>
                 </div>
-                <p className="font-sinhala mt-1 text-base leading-snug text-[var(--accent-primary)]">
+                <p
+                  lang="si"
+                  className="font-sinhala mt-1 text-base leading-snug text-[var(--text-sec)]"
+                >
                   {entry.sinhala}
                 </p>
                 {showSinglish && entry.singlish && (
-                  <p className="mt-0.5 text-xs italic text-[var(--text-sec)]">
+                  <p className="mt-0.5 text-sm italic text-[var(--text-muted)]">
                     {entry.singlish}
                   </p>
                 )}

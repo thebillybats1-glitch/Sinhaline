@@ -222,17 +222,21 @@ describe("Phase 5 storage resilience", () => {
 });
 
 describe("Phase 5 one-tap retry & storage warning wiring", () => {
-  it("wires inline Retry button on failed turns in ConversationScreen", async () => {
-    const src = await readFile(
+  it("wires inline Retry button on failed turns in ConversationScreen and ChatBubble", async () => {
+    const convSrc = await readFile(
       path.resolve("src/components/ConversationScreen.tsx"),
       "utf8"
     );
-    expect(src).toContain("onRetryTurn?: (turn: Turn) => void;");
-    expect(src).toContain("isThem && isError && turn.sinhalaText");
-    expect(src).toContain("e.stopPropagation();");
-    expect(src).toContain("onRetryTurn?.(turn);");
-    expect(src).toContain("<span>Retry</span>");
-    expect(src).toContain("{!isTranslating && !isError && (");
+    const bubbleSrc = await readFile(
+      path.resolve("src/components/ChatBubble.tsx"),
+      "utf8"
+    );
+    expect(convSrc).toContain("onRetryTurn?: (turn: Turn) => void;");
+    expect(bubbleSrc).toContain("onRetryTurn?: (turn: Turn) => void;");
+    expect(bubbleSrc).toContain("isThem && isError");
+    expect(bubbleSrc).toContain("e.stopPropagation();");
+    expect(bubbleSrc).toContain("onRetryTurn?.(turn);");
+    expect(bubbleSrc).toContain("<span>Retry</span>");
   });
 
   it("wires handleRetryTurn, conditional userEdited, and storage warning banner in App.tsx", async () => {

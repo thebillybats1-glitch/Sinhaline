@@ -1,9 +1,8 @@
-import React, { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   ArrowLeft,
   Check,
   Maximize2,
-  Minimize2,
   Sparkles,
   Volume2,
   VolumeX
@@ -15,6 +14,7 @@ import {
   stopSpeaking,
   subscribeVoicesChanged
 } from "../lib/tts";
+import { ShowToOtherPerson } from "./ShowToOtherPerson";
 
 interface ReplyComposerProps {
   initialChip?: SuggestedReply;
@@ -206,72 +206,9 @@ export function ReplyComposer({
     });
   };
 
-  if (fullscreenCard && sinhalaText) {
-    return (
-      <div className="flex h-full flex-col justify-between bg-[var(--bg-deep)] px-5 pb-[max(1.5rem,env(safe-area-inset-bottom))] pt-[max(1.5rem,env(safe-area-inset-top))] text-[var(--text)]">
-        <div className="flex items-center justify-between gap-2">
-          <span className="rounded-full bg-[var(--bg-card-2)] px-3 py-1 text-xs text-[var(--text-sec)]">
-            Show to other person
-          </span>
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={handleToggleSpeak}
-              className="inline-flex h-11 items-center gap-1.5 rounded-[var(--radius-sm)] bg-[var(--bg-card-2)] px-3 text-xs font-medium text-[var(--text)]"
-            >
-              {isSpeaking ? (
-                <>
-                  <VolumeX className="h-4 w-4 text-[var(--accent-alert)]" />
-                  <span>Stop</span>
-                </>
-              ) : (
-                <>
-                  <Volume2 className="h-4 w-4 text-[var(--accent-primary)]" />
-                  <span>{hasSinhalaVoice ? "Read aloud" : "No Sinhala voice"}</span>
-                </>
-              )}
-            </button>
-            <button
-              type="button"
-              onClick={() => setFullscreenCard(false)}
-              className="flex h-11 w-11 items-center justify-center rounded-[var(--radius-sm)] bg-[var(--bg-card-2)] text-[var(--text)]"
-              aria-label="Exit full screen card"
-            >
-              <Minimize2 className="h-5 w-5" />
-            </button>
-          </div>
-        </div>
-
-        <div className="my-auto space-y-5 text-center">
-          <p className="font-sinhala text-[32px] font-semibold leading-snug text-[var(--text)]">
-            {sinhalaText}
-          </p>
-          {showSinglish && singlishText && (
-            <p className="text-lg italic text-[var(--accent-primary)]">{singlishText}</p>
-          )}
-          <p className="text-sm text-[var(--text-sec)]">{englishText}</p>
-          {ttsNotice && (
-            <p className="mx-auto max-w-xs rounded-[var(--radius-sm)] bg-[var(--bg-card)] px-3 py-2 text-xs text-[var(--accent-score)]">
-              {ttsNotice}
-            </p>
-          )}
-        </div>
-
-        <button
-          type="button"
-          onClick={handleSave}
-          className="flex h-14 w-full items-center justify-center gap-2 rounded-[var(--radius-pill)] bg-[var(--cta-bg)] text-base font-semibold text-[var(--cta-text)] hover:bg-[var(--cta-hover)]"
-        >
-          <Check className="h-5 w-5" />
-          <span>Add to conversation</span>
-        </button>
-      </div>
-    );
-  }
-
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-[var(--bg)]">
-      <header className="flex shrink-0 items-center justify-between border-b border-[var(--border)] bg-[var(--bg-elev)] px-3 py-2">
+      <header className="flex shrink-0 items-center justify-between bg-[var(--bg)] px-2 py-2">
         <button
           type="button"
           onClick={() => {
@@ -279,155 +216,183 @@ export function ReplyComposer({
             stopSpeaking();
             onBack();
           }}
-          aria-label="Back to conversation"
-          className="flex h-11 min-w-11 items-center justify-center rounded-[var(--radius-sm)] text-[var(--text-sec)] hover:bg-[var(--bg-card-2)]"
+          aria-label="Back to translate"
+          className="flex h-12 w-12 items-center justify-center rounded-full text-[var(--text-sec)] transition-colors hover:bg-[var(--bg-card)] hover:text-[var(--text)]"
         >
           <ArrowLeft className="h-5 w-5" />
         </button>
-        <h1 className="text-base font-semibold text-[var(--text)]">Reply in Sinhala</h1>
-        <div className="w-11" />
+        <h2 className="text-base font-semibold text-[var(--text)]">Reply in Sinhala</h2>
+        <div className="w-12" />
       </header>
 
-      <main className="feed-scroll min-h-0 flex-1 space-y-4 p-4">
-        {/* English Input */}
-        <div className="space-y-2 rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--bg-card)] p-3.5 shadow-xs">
-          <label
-            htmlFor="reply-english"
-            className="block text-xs font-semibold uppercase tracking-wide text-[var(--text-muted)]"
-          >
-            Your Reply (English)
-          </label>
-          <textarea
-            id="reply-english"
-            rows={2}
-            value={englishText}
-            onChange={(e) => {
-              requestIdRef.current += 1;
-              abortInFlight();
-              setEnglishText(e.target.value);
-            }}
-            placeholder="Type what you want to say in English..."
-            className="w-full rounded-[var(--radius-sm)] border border-[var(--border-strong)] bg-[var(--bg-card-2)] p-2.5 text-base text-[var(--text)] focus:border-[var(--accent-primary)] focus:outline-none"
-          />
-
-          {/* Tone / Register Selector */}
-          <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-            <div className="flex flex-wrap gap-1.5">
-              {REGISTERS.map((r) => (
-                <button
-                  key={r.id}
-                  type="button"
-                  onClick={() => void handleRegisterChange(r.id)}
-                  className={`min-h-10 rounded-[var(--radius-pill)] px-3 text-xs font-semibold transition ${
-                    register === r.id
-                      ? "bg-[var(--cta-bg)] text-[var(--cta-text)]"
-                      : "border border-[var(--border)] bg-[var(--bg-card-2)] text-[var(--text-sec)] hover:bg-[var(--nav-active-bg)]"
-                  }`}
-                >
-                  {r.label}
-                </button>
-              ))}
-            </div>
-
-            <button
-              type="button"
-              disabled={busy || !englishText.trim()}
-              onClick={() => void handleGenerate()}
-              className="inline-flex min-h-10 items-center gap-1.5 rounded-[var(--radius-pill)] bg-[var(--bg-card-2)] border border-[var(--border-strong)] px-3.5 text-xs font-semibold text-[var(--text)] hover:bg-[var(--nav-active-bg)] disabled:opacity-50"
+      <main className="feed-scroll min-h-0 flex-1">
+        <div className="mx-auto w-full max-w-2xl space-y-4 px-4 py-3">
+          {/* English Input Card */}
+          <section className="space-y-3 rounded-[var(--radius-lg)] bg-[var(--bg-card)] p-4">
+            <label
+              htmlFor="reply-english"
+              className="block text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]"
             >
-              <Sparkles className={`h-3.5 w-3.5 ${busy ? "animate-spin" : ""}`} />
-              <span>{busy ? "Converting..." : "Translate"}</span>
-            </button>
-          </div>
-        </div>
+              Your reply (English)
+            </label>
+            <textarea
+              id="reply-english"
+              rows={2}
+              value={englishText}
+              onChange={(e) => {
+                requestIdRef.current += 1;
+                abortInFlight();
+                setEnglishText(e.target.value);
+              }}
+              placeholder="Type what you want to say..."
+              className="w-full rounded-[var(--radius-sm)] bg-[var(--bg-card-2)] p-3.5 text-base text-[var(--text)] placeholder:text-[var(--text-muted)] focus:outline-2 focus:outline-[var(--accent-primary)]"
+            />
 
-        {errorMessage && (
-          <div className="rounded-[var(--radius-sm)] border border-[var(--accent-alert)]/40 bg-[var(--bg-card)] px-3 py-2 text-xs text-[var(--accent-alert)]">
-            {errorMessage}
-          </div>
-        )}
-
-        {/* High-Contrast Show Card */}
-        <div className="rounded-[var(--radius-md)] border-2 border-[var(--accent-primary)] bg-[var(--bg-card)] p-5 shadow-sm">
-          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-            <span className="text-xs font-semibold uppercase tracking-wide text-[var(--accent-primary)]">
-              Show Phone Screen
-            </span>
-            {sinhalaText && (
-              <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={handleToggleSpeak}
-                  className={`inline-flex min-h-9 items-center gap-1 rounded-[var(--radius-xs)] px-2.5 text-xs font-medium ${
-                    hasSinhalaVoice
-                      ? "bg-[var(--bg-card-2)] text-[var(--text)] hover:bg-[var(--nav-active-bg)]"
-                      : "bg-[var(--bg-card-2)] text-[var(--accent-score)] hover:bg-[var(--nav-active-bg)]"
-                  }`}
-                >
-                  {isSpeaking ? (
-                    <>
-                      <VolumeX className="h-3.5 w-3.5 text-[var(--accent-alert)]" />
-                      <span>Stop</span>
-                    </>
-                  ) : (
-                    <>
-                      <Volume2 className="h-3.5 w-3.5" />
-                      <span>Read aloud</span>
-                    </>
-                  )}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setFullscreenCard(true)}
-                  className="inline-flex min-h-9 items-center gap-1 rounded-[var(--radius-xs)] bg-[var(--bg-card-2)] px-2.5 text-xs font-medium text-[var(--accent-soft-text)] hover:bg-[var(--nav-active-bg)]"
-                >
-                  <Maximize2 className="h-3.5 w-3.5" />
-                  <span>Full screen</span>
-                </button>
+            {/* Tone / Register Selector + Convert */}
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div
+                role="radiogroup"
+                aria-label="Reply tone"
+                className="inline-flex rounded-[var(--radius-pill)] bg-[var(--bg-card-2)] p-1"
+              >
+                {REGISTERS.map((r) => {
+                  const selected = register === r.id;
+                  return (
+                    <button
+                      key={r.id}
+                      type="button"
+                      role="radio"
+                      aria-checked={selected}
+                      onClick={() => void handleRegisterChange(r.id)}
+                      className={`min-h-10 rounded-[var(--radius-pill)] px-3.5 text-sm font-semibold transition-colors duration-150 ${
+                        selected
+                          ? "bg-[var(--bg-card)] text-[var(--text)] shadow-xs"
+                          : "text-[var(--text-muted)] hover:text-[var(--text)]"
+                      }`}
+                    >
+                      {r.label}
+                    </button>
+                  );
+                })}
               </div>
-            )}
-          </div>
 
-          {sinhalaText ? (
-            <div className="space-y-3">
-              <p className="font-sinhala text-[28px] font-semibold leading-snug text-[var(--text)]">
-                {sinhalaText}
-              </p>
-              {showSinglish && singlishText && (
-                <div className="rounded-[var(--radius-sm)] bg-[var(--bg-card-2)] px-3 py-2">
-                  <p className="text-[11px] font-semibold uppercase tracking-wide text-[var(--accent-soft-text)]">
-                    Read aloud (Singlish)
-                  </p>
-                  <p className="mt-0.5 text-base font-medium text-[var(--text)]">
-                    {singlishText}
-                  </p>
+              <button
+                type="button"
+                disabled={busy || !englishText.trim()}
+                onClick={() => void handleGenerate()}
+                className="inline-flex min-h-12 items-center gap-2 rounded-[var(--radius-pill)] bg-[var(--bg-card-2)] px-4 text-sm font-semibold text-[var(--text)] transition-colors hover:opacity-90 disabled:opacity-45"
+              >
+                <Sparkles className={`h-4 w-4 ${busy ? "animate-spin" : ""}`} />
+                <span>{busy ? "Translating..." : "Translate"}</span>
+              </button>
+            </div>
+          </section>
+
+          {errorMessage && (
+            <div
+              role="alert"
+              className="rounded-[var(--radius-md)] bg-[var(--bg-card)] px-4 py-3 text-sm text-[var(--accent-alert)]"
+            >
+              {errorMessage}
+            </div>
+          )}
+
+          {/* Sinhala Preview & Show Card */}
+          <section className="rounded-[var(--radius-lg)] bg-[var(--bg-card)] p-5">
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                Sinhala Reply
+              </span>
+              {sinhalaText && (
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={handleToggleSpeak}
+                    aria-label={isSpeaking ? "Stop reading aloud" : "Speak Sinhala aloud"}
+                    className={`inline-flex min-h-12 items-center gap-1.5 rounded-[var(--radius-pill)] bg-[var(--bg-card-2)] px-3.5 text-sm font-medium transition-colors ${
+                      hasSinhalaVoice ? "text-[var(--text)]" : "text-[var(--text-sec)]"
+                    }`}
+                  >
+                    {isSpeaking ? (
+                      <>
+                        <VolumeX className="h-4 w-4 text-[var(--accent-alert)]" />
+                        <span>Stop</span>
+                      </>
+                    ) : (
+                      <>
+                        <Volume2 className="h-4 w-4" />
+                        <span>Speak</span>
+                      </>
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setFullscreenCard(true)}
+                    aria-label="Show full screen to other person"
+                    className="inline-flex min-h-12 items-center gap-1.5 rounded-[var(--radius-pill)] bg-[var(--bg-card-2)] px-3.5 text-sm font-medium text-[var(--text)] transition-colors hover:opacity-90"
+                  >
+                    <Maximize2 className="h-4 w-4" />
+                    <span>Show</span>
+                  </button>
                 </div>
               )}
-              {ttsNotice && (
-                <p className="rounded-[var(--radius-sm)] border border-[var(--border-strong)] bg-[var(--bg-card-2)] px-3 py-2 text-xs text-[var(--accent-score)]">
-                  {ttsNotice}
-                </p>
-              )}
             </div>
-          ) : (
-            <p className="py-6 text-center text-sm text-[var(--text-muted)]">
-              Type your reply above and tap Translate to show Sinhala script here.
-            </p>
-          )}
+
+            {sinhalaText ? (
+              <div className="space-y-3">
+                <p
+                  lang="si"
+                  className="font-sinhala text-[1.75rem] font-semibold leading-snug text-[var(--text)]"
+                >
+                  {sinhalaText}
+                </p>
+                {showSinglish && singlishText && (
+                  <div className="rounded-[var(--radius-sm)] bg-[var(--bg-card-2)] px-3.5 py-2.5">
+                    <p className="text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                      Singlish guide
+                    </p>
+                    <p className="mt-0.5 text-base font-medium italic text-[var(--text)]">
+                      {singlishText}
+                    </p>
+                  </div>
+                )}
+                {ttsNotice && (
+                  <p className="rounded-[var(--radius-sm)] bg-[var(--bg-card-2)] px-3.5 py-2 text-sm text-[var(--text-sec)]">
+                    {ttsNotice}
+                  </p>
+                )}
+              </div>
+            ) : (
+              <p className="py-8 text-center text-base text-[var(--text-muted)]">
+                Type your reply above and tap Translate.
+              </p>
+            )}
+          </section>
         </div>
       </main>
 
-      <footer className="border-t border-[var(--border)] bg-[var(--bg-elev)] p-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
-        <button
-          type="button"
-          disabled={!englishText.trim() || !sinhalaText.trim() || busy}
-          onClick={handleSave}
-          className="flex h-14 w-full items-center justify-center gap-2 rounded-[var(--radius-pill)] bg-[var(--cta-bg)] text-base font-semibold text-[var(--cta-text)] hover:bg-[var(--cta-hover)] disabled:opacity-50"
-        >
-          <Check className="h-5 w-5" />
-          <span>Add to conversation</span>
-        </button>
+      <footer className="bg-[var(--bg-elev)] p-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
+        <div className="mx-auto w-full max-w-2xl">
+          <button
+            type="button"
+            disabled={!englishText.trim() || !sinhalaText.trim() || busy}
+            onClick={handleSave}
+            className="flex min-h-14 w-full items-center justify-center gap-2 rounded-[var(--radius-pill)] bg-[var(--accent-primary)] text-base font-semibold text-[var(--accent-on-primary)] transition-colors duration-150 hover:bg-[var(--accent-primary-hover)] disabled:opacity-45"
+          >
+            <Check className="h-5 w-5" />
+            <span>Add to conversation</span>
+          </button>
+        </div>
       </footer>
+
+      {fullscreenCard && sinhalaText && (
+        <ShowToOtherPerson
+          sinhalaText={sinhalaText}
+          englishText={englishText}
+          singlishText={showSinglish ? singlishText : undefined}
+          onClose={() => setFullscreenCard(false)}
+        />
+      )}
     </div>
   );
 }

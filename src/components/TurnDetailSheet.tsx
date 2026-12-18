@@ -97,24 +97,27 @@ export function TurnDetailSheet({
       }}
     >
       <div
-        className="w-full max-w-lg rounded-t-[var(--radius-md)] border border-[var(--border)] bg-[var(--bg-elev)] p-4 pb-[max(1.25rem,env(safe-area-inset-bottom))] shadow-xl sm:rounded-[var(--radius-md)]"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Turn details"
+        className="w-full max-w-lg rounded-t-[20px] bg-[var(--bg-elev)] p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] shadow-xl sm:rounded-[20px]"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="mb-3 flex items-center justify-between">
-          <div>
+        <div className="mb-4 flex items-center justify-between gap-2">
+          <div className="min-w-0">
             <h2 className="text-base font-semibold text-[var(--text)]">
               Turn Details
             </h2>
-            <p className="text-xs text-[var(--text-sec)]">
+            <p className="truncate text-xs text-[var(--text-muted)]">
               {turn.speaker === "them"
                 ? turn.speakerLabel || "Incoming speech"
                 : "Your reply"}
-              {turn.sttEngine ? ` · Engine: ${turn.sttEngine}` : ""}
+              {turn.sttEngine ? ` · ${turn.sttEngine}` : ""}
               {typeof turn.sttConfidence === "number"
-                ? ` · Confidence: ${Math.round(turn.sttConfidence * 100)}%`
+                ? ` · ${Math.round(turn.sttConfidence * 100)}%`
                 : ""}
               {turn.latencyTelemetry?.total_e2e_ms !== undefined
-                ? ` · E2E: ${turn.latencyTelemetry.total_e2e_ms}ms`
+                ? ` · ${turn.latencyTelemetry.total_e2e_ms}ms`
                 : ""}
             </p>
           </div>
@@ -125,14 +128,14 @@ export function TurnDetailSheet({
               onClose();
             }}
             aria-label="Close details"
-            className="flex h-10 w-10 items-center justify-center rounded-[var(--radius-sm)] text-[var(--text-sec)] hover:bg-[var(--bg-card-2)]"
+            className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full text-[var(--text-sec)] transition-colors hover:bg-[var(--bg-card)] hover:text-[var(--text)]"
           >
             <X className="h-5 w-5" />
           </button>
         </div>
 
         {turn.fallbackFrom && (
-          <div className="mb-3 rounded-[var(--radius-sm)] border border-[var(--border-strong)] bg-[var(--bg-card-2)] px-3 py-2 text-xs text-[var(--accent-focus)]">
+          <div className="mb-3 rounded-[var(--radius-sm)] bg-[var(--bg-card)] px-3.5 py-2.5 text-xs text-[var(--text-sec)]">
             {turn.sttEngine === "whisper-native"
               ? "Used offline Whisper fallback"
               : turn.sttEngine === "gemini-flash-audio"
@@ -146,11 +149,14 @@ export function TurnDetailSheet({
         )}
 
         {turn.isUncertain && (
-          <div className="mb-3 flex items-start gap-2 rounded-[var(--radius-sm)] border border-[var(--border-strong)] bg-[var(--bg-card-2)] p-2.5 text-xs text-[var(--accent-score)]">
-            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[var(--accent-score)]" />
+          <div className="mb-3 flex items-start gap-2.5 rounded-[var(--radius-sm)] bg-[var(--bg-card)] p-3 text-xs text-[var(--accent-score)]">
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
             <div>
               <p className="font-semibold">Uncertain transcript</p>
-              <p>{turn.uncertaintyNote || "Some words may be unclear. You can edit the Sinhala text or re-record."}</p>
+              <p className="mt-0.5 text-[var(--text-sec)]">
+                {turn.uncertaintyNote ||
+                  "Some words may be unclear. Edit the Sinhala text or re-record."}
+              </p>
             </div>
           </div>
         )}
@@ -158,19 +164,19 @@ export function TurnDetailSheet({
         {errorMessage && (
           <div
             role="alert"
-            className="mb-3 rounded-[var(--radius-sm)] border border-[var(--accent-alert)]/40 bg-[var(--bg-card)] px-3 py-2 text-xs text-[var(--accent-alert)]"
+            className="mb-3 rounded-[var(--radius-sm)] bg-[var(--bg-card)] px-3.5 py-2.5 text-sm text-[var(--accent-alert)]"
           >
             {errorMessage}
           </div>
         )}
 
-        <form onSubmit={handleSubmit} className="space-y-3">
+        <form onSubmit={handleSubmit} className="space-y-3.5">
           <div>
             <label
               htmlFor="turn-sinhala-input"
-              className="mb-1 block text-xs font-medium text-[var(--text-sec)]"
+              className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]"
             >
-              Sinhala Script (editable)
+              Sinhala Script {turn.speaker === "them" ? "(editable)" : ""}
             </label>
             <textarea
               id="turn-sinhala-input"
@@ -178,23 +184,25 @@ export function TurnDetailSheet({
               value={editedSinhala}
               onChange={(e) => setEditedSinhala(e.target.value)}
               readOnly={turn.speaker === "me"}
-              className="font-sinhala w-full rounded-[var(--radius-sm)] border border-[var(--border-strong)] bg-[var(--bg-card-2)] p-3 text-[18px] leading-relaxed text-[var(--text)] focus:border-[var(--accent-primary)] focus:outline-none"
+              className="font-sinhala w-full rounded-[var(--radius-sm)] bg-[var(--bg-card)] p-3.5 text-lg leading-relaxed text-[var(--text)] focus:outline-2 focus:outline-[var(--accent-primary)]"
             />
             {turn.originalSinhalaText &&
               turn.originalSinhalaText !== turn.sinhalaText && (
-                <p className="font-sinhala mt-1 text-xs text-[var(--text-muted)]">
+                <p className="font-sinhala mt-1.5 text-xs text-[var(--text-muted)]">
                   Original STT: {turn.originalSinhalaText}
                 </p>
               )}
           </div>
 
-          <div className="rounded-[var(--radius-sm)] bg-[var(--bg-card-2)] p-3">
-            <p className="text-xs font-medium text-[var(--text-muted)]">English</p>
-            <p className="mt-0.5 text-sm font-medium text-[var(--text)]">
+          <div className="rounded-[var(--radius-sm)] bg-[var(--bg-card)] p-3.5">
+            <p className="text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+              English
+            </p>
+            <p className="mt-1 text-base font-medium text-[var(--text)]">
               {turn.englishText}
             </p>
             {turn.singlishText && (
-              <p className="mt-1 text-xs italic text-[var(--text-sec)]">
+              <p className="mt-1 text-sm italic text-[var(--text-sec)]">
                 Singlish: {turn.singlishText}
               </p>
             )}
@@ -205,22 +213,22 @@ export function TurnDetailSheet({
               <button
                 type="button"
                 onClick={handleToggleSpeak}
-                className="flex min-h-12 w-full items-center justify-center gap-2 rounded-[var(--radius-pill)] border border-[var(--border-strong)] bg-[var(--bg-card)] px-4 text-sm font-semibold text-[var(--text)] hover:bg-[var(--bg-card-2)]"
+                className="flex min-h-12 w-full items-center justify-center gap-2 rounded-[var(--radius-pill)] bg-[var(--bg-card)] px-4 text-base font-semibold text-[var(--text)] transition-colors hover:bg-[var(--bg-card-2)]"
               >
                 {isSpeaking ? (
                   <>
-                    <VolumeX className="h-4 w-4 text-[var(--accent-alert)]" />
+                    <VolumeX className="h-5 w-5 text-[var(--accent-alert)]" />
                     <span>Stop reading aloud</span>
                   </>
                 ) : (
                   <>
-                    <Volume2 className="h-4 w-4 text-[var(--accent-primary)]" />
+                    <Volume2 className="h-5 w-5" />
                     <span>Read aloud (Sinhala)</span>
                   </>
                 )}
               </button>
               {ttsNotice && (
-                <p className="rounded-[var(--radius-sm)] border border-[var(--border-strong)] bg-[var(--bg-card-2)] px-3 py-2 text-xs text-[var(--accent-score)]">
+                <p className="rounded-[var(--radius-sm)] bg-[var(--bg-card)] px-3.5 py-2 text-xs text-[var(--text-sec)]">
                   {ttsNotice}
                 </p>
               )}
@@ -228,15 +236,15 @@ export function TurnDetailSheet({
           )}
 
           {turn.speaker === "them" && (
-            <div className="space-y-2 pt-1">
+            <div className="space-y-3 pt-1">
               {(onPlayRawClip || onVerifyClip || onSaveAsUserSlang) && (
-                <div className="flex flex-wrap gap-1.5">
+                <div className="flex flex-wrap gap-2">
                   {turn.clipId && onPlayRawClip && (
                     <button
                       type="button"
                       disabled={busy}
                       onClick={() => void onPlayRawClip(turn.clipId!)}
-                      className="inline-flex min-h-9 items-center gap-1.5 rounded-[var(--radius-pill)] border border-[var(--border-strong)] bg-[var(--bg-card-2)] px-3 text-xs font-semibold text-[var(--text)] hover:bg-[var(--nav-active-bg)] disabled:opacity-50"
+                      className="inline-flex min-h-11 items-center gap-1.5 rounded-[var(--radius-pill)] bg-[var(--bg-card)] px-3.5 text-xs font-semibold text-[var(--text)] transition-colors hover:bg-[var(--bg-card-2)] disabled:opacity-45"
                     >
                       <Play className="h-3.5 w-3.5" />
                       <span>Play Raw WAV</span>
@@ -250,7 +258,7 @@ export function TurnDetailSheet({
                         await onVerifyClip(turn);
                         setActionNotice("Clip marked verified for fine-tune export.");
                       }}
-                      className="inline-flex min-h-9 items-center gap-1.5 rounded-[var(--radius-pill)] border border-[var(--border-strong)] bg-[var(--bg-card-2)] px-3 text-xs font-semibold text-[var(--accent-primary)] hover:bg-[var(--nav-active-bg)] disabled:opacity-50"
+                      className="inline-flex min-h-11 items-center gap-1.5 rounded-[var(--radius-pill)] bg-[var(--bg-card)] px-3.5 text-xs font-semibold text-[var(--text)] transition-colors hover:bg-[var(--bg-card-2)] disabled:opacity-45"
                     >
                       <CheckCircle2 className="h-3.5 w-3.5" />
                       <span>Verify Clip</span>
@@ -268,7 +276,7 @@ export function TurnDetailSheet({
                         });
                         setActionNotice("Saved to personal slang memory.");
                       }}
-                      className="inline-flex min-h-9 items-center gap-1.5 rounded-[var(--radius-pill)] border border-[var(--border-strong)] bg-[var(--bg-card-2)] px-3 text-xs font-semibold text-[var(--text)] hover:bg-[var(--nav-active-bg)] disabled:opacity-50"
+                      className="inline-flex min-h-11 items-center gap-1.5 rounded-[var(--radius-pill)] bg-[var(--bg-card)] px-3.5 text-xs font-semibold text-[var(--text)] transition-colors hover:bg-[var(--bg-card-2)] disabled:opacity-45"
                     >
                       <BookmarkPlus className="h-3.5 w-3.5" />
                       <span>Save Slang</span>
@@ -277,7 +285,7 @@ export function TurnDetailSheet({
                 </div>
               )}
               {actionNotice && (
-                <p className="rounded-[var(--radius-sm)] border border-[var(--border)] bg-[var(--bg-card-2)] px-3 py-1.5 text-xs text-[var(--accent-primary)]">
+                <p className="rounded-[var(--radius-sm)] bg-[var(--bg-card)] px-3.5 py-2 text-xs text-[var(--accent-primary)]">
                   {actionNotice}
                 </p>
               )}
@@ -285,16 +293,16 @@ export function TurnDetailSheet({
                 <button
                   type="submit"
                   disabled={busy || !editedSinhala.trim()}
-                  className="inline-flex min-h-12 flex-1 items-center justify-center gap-2 rounded-[var(--radius-pill)] bg-[var(--cta-bg)] px-4 text-sm font-semibold text-[var(--cta-text)] hover:bg-[var(--cta-hover)] disabled:opacity-50"
+                  className="inline-flex min-h-12 flex-1 items-center justify-center gap-2 rounded-[var(--radius-pill)] bg-[var(--accent-primary)] px-4 text-sm font-semibold text-[var(--accent-on-primary)] transition-colors hover:bg-[var(--accent-primary-hover)] disabled:opacity-45"
                 >
                   <RefreshCw className={`h-4 w-4 ${busy ? "animate-spin" : ""}`} />
-                  <span>Edit & Re-translate</span>
+                  <span>Edit &amp; Re-translate</span>
                 </button>
                 <button
                   type="button"
                   disabled={busy}
                   onClick={() => onStartRerecord(turn.id)}
-                  className="inline-flex min-h-12 items-center justify-center gap-2 rounded-[var(--radius-pill)] border border-[var(--border-strong)] bg-[var(--bg-card)] px-4 text-sm font-semibold text-[var(--text)] hover:bg-[var(--bg-card-2)] disabled:opacity-50"
+                  className="inline-flex min-h-12 items-center justify-center gap-2 rounded-[var(--radius-pill)] bg-[var(--bg-card)] px-4 text-sm font-semibold text-[var(--text)] transition-colors hover:bg-[var(--bg-card-2)] disabled:opacity-45"
                 >
                   <Mic className="h-4 w-4" />
                   <span>Re-record</span>

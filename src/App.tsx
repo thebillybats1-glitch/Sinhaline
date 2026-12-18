@@ -2,11 +2,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   BookOpen,
   Clock,
+  Info,
   MessageSquare,
   MessageSquarePlus,
-  Moon,
   Settings,
-  Sun
+  X
 } from "lucide-react";
 import type {
   AppSettings,
@@ -18,7 +18,6 @@ import type {
   PresetId,
   ReplyRegister,
   SuggestedReply,
-  ThemeMode,
   Turn,
   UserSlangEntry,
   VadBackend,
@@ -189,7 +188,17 @@ export function App() {
     () => initialBootstrapRef.current!.activeId
   );
 
-  const [settings, setSettings] = useState<AppSettings>(() => loadSettings());
+  const [settings, setSettings] = useState<AppSettings>(() => {
+    const loaded = loadSettings();
+    try {
+      if (typeof localStorage !== "undefined" && !localStorage.getItem("st_settings_v1")) {
+        return { ...loaded, themeMode: "dark" };
+      }
+    } catch {
+      // ignore storage access errors
+    }
+    return loaded;
+  });
   const [consentDismissed, setConsentDismissed] = useState<boolean>(() =>
     loadConsentDismissed()
   );
@@ -201,6 +210,7 @@ export function App() {
   const [screen, setScreen] = useState<ActiveScreen>("conversation");
   const [selectedTurn, setSelectedTurn] = useState<Turn | null>(null);
   const [showPhrasebook, setShowPhrasebook] = useState(false);
+  const [showInfoPopover, setShowInfoPopover] = useState(false);
   const [replyChip, setReplyChip] = useState<SuggestedReply | undefined>(undefined);
   const [suggestedReplies, setSuggestedReplies] = useState<SuggestedReply[]>(
     () => initialBootstrapRef.current!.suggestedReplies
@@ -271,14 +281,6 @@ export function App() {
     saveActiveConversationId(activeConversation.id);
   }, [activeConversation.id]);
 
-  const [isDarkTheme, setIsDarkTheme] = useState<boolean>(() => {
-    if (settings.themeMode === "dark") return true;
-    if (settings.themeMode === "light") return false;
-    return typeof window !== "undefined" && typeof window.matchMedia === "function"
-      ? window.matchMedia("(prefers-color-scheme: dark)").matches
-      : true;
-  });
-
   useEffect(() => {
     saveSettings(settings);
   }, [settings]);
@@ -293,12 +295,11 @@ export function App() {
     const applyTheme = () => {
       const dark =
         settings.themeMode === "dark" ||
-        (settings.themeMode === "system" && Boolean(mq?.matches));
-      setIsDarkTheme(dark);
+        (settings.themeMode === "system" && (mq ? mq.matches : true));
       document.documentElement.dataset.theme = dark ? "dark" : "light";
       const metaTheme = document.querySelector('meta[name="theme-color"]:not([media])');
       if (metaTheme) {
-        metaTheme.setAttribute("content", dark ? "#000000" : "#F8F9FB");
+        metaTheme.setAttribute("content", dark ? "#0A0B0E" : "#F4F6F8");
       }
     };
 
@@ -312,11 +313,6 @@ export function App() {
     mq.addListener(applyTheme);
     return () => mq.removeListener(applyTheme);
   }, [settings.themeMode]);
-
-  const handleCycleTheme = useCallback(() => {
-    const nextTheme: ThemeMode = isDarkTheme ? "light" : "dark";
-    setSettings((prev) => ({ ...prev, themeMode: nextTheme }));
-  }, [isDarkTheme]);
 
   useEffect(() => {
     return subscribeNetworkStatus(setIsOnline);
@@ -1660,65 +1656,79 @@ export function App() {
         </button>
       </aside>
 
-      <header className="topbar">
-        <div className="flex min-w-0 items-center gap-2">
-          <span className="brand-mark">
-            <svg width="20" height="20" viewBox="0 0 512 512" fill="none" aria-hidden="true">
-              <rect width="512" height="512" rx="116" fill="var(--accent-primary)" />
-              <path
-                d="M116 172C116 141.072 141.072 116 172 116H340C370.928 116 396 141.072 396 172V296C396 326.928 370.928 352 340 352H228L152 406C145.373 410.733 136 405.997 136 397.858V352H172C141.072 352 116 326.928 116 296V172Z"
-                fill="#ffffff"
-              />
-              <circle cx="378" cy="134" r="24" fill="var(--accent-score)" />
-            </svg>
-          </span>
-          <div className="min-w-0">
-            <div className="truncate text-sm font-semibold leading-tight text-[var(--text)]">
-              {screen === "conversation" ? activeConversation.title : "Sinhaline"}
-            </div>
-            <div
-              id="desktop-crumb"
-              className={`truncate text-[11px] leading-tight ${
-                screen === "conversation" && activeConversation.note
-                  ? "text-[var(--accent-soft-text)]"
-                  : "text-[var(--text-muted)]"
-              }`}
+      <header className="topbar relative">
+        <div className="flex min-w-0 items-center gap-2.5">
+          <h1 className="truncate text-lg font-semibold tracking-tight text-[var(--text)]">
+            {screen === "conversation"
+              ? activeConversation.title === "New Conversation"
+                ? "Sinhaline"
+                : activeConversation.title
+              : screenLabel}
+          </h1>
+          {(effectiveRoute === "offline" || !isOnline) && (
+            <span
+              className="inline-flex shrink-0 items-center gap-1.5 rounded-[var(--radius-pill)] bg-[var(--bg-card)] px-2.5 py-1 text-xs font-semibold text-[var(--accent-score)]"
+              role="status"
             >
-              {screen === "conversation"
-                ? activeConversation.note || "Sinhaline"
-                : `${screenLabel} · ${effectiveRoute}`}
-            </div>
-          </div>
+              <span
+                className="h-2 w-2 rounded-full bg-[var(--accent-score)]"
+                aria-hidden="true"
+              />
+              <span>Offline</span>
+            </span>
+          )}
         </div>
 
         <div className="topbar-actions">
-          <span className="offline-pill">
-            <span
-              className="offline-dot"
-              style={{
-                background:
-                  effectiveRoute === "offline" ? "var(--accent-score)" : "var(--green)"
-              }}
-            />
-            <span>{effectiveRoute === "offline" ? "Offline" : isOnline ? "Online" : "Offline"}</span>
-          </span>
           <button
             type="button"
-            onClick={handleCycleTheme}
-            aria-label={isDarkTheme ? "Switch to light theme" : "Switch to dark theme"}
+            onClick={() => setShowInfoPopover((prev) => !prev)}
+            aria-label="Translation disclaimer and privacy info"
+            aria-expanded={showInfoPopover}
             className="icon-btn"
           >
-            {isDarkTheme ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+            <Info className="h-5 w-5" />
           </button>
           <button
             type="button"
-            onClick={() => setScreen(screen === "settings" ? "conversation" : "settings")}
+            onClick={() => {
+              setShowInfoPopover(false);
+              setScreen(screen === "settings" ? "conversation" : "settings");
+            }}
             aria-label="Open settings"
             className="icon-btn"
           >
-            <Settings className="h-4 w-4" />
+            <Settings className="h-5 w-5" />
           </button>
         </div>
+
+        {showInfoPopover && (
+          <div
+            role="dialog"
+            aria-label="About translations and privacy"
+            className="absolute right-4 top-full z-30 mt-1 w-80 max-w-[calc(100vw-2rem)] rounded-[var(--radius-md)] bg-[var(--bg-card-2)] p-4 text-sm text-[var(--text-sec)] shadow-xl"
+          >
+            <div className="flex items-start justify-between gap-2">
+              <p className="font-semibold text-[var(--text)]">
+                Accuracy &amp; Privacy
+              </p>
+              <button
+                type="button"
+                onClick={() => setShowInfoPopover(false)}
+                aria-label="Close info"
+                className="-mr-1.5 -mt-1.5 flex h-9 w-9 items-center justify-center rounded-full text-[var(--text-muted)] hover:bg-[var(--bg-card)] hover:text-[var(--text)]"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <p className="mt-1.5 text-xs leading-relaxed">
+              AI translations may contain errors — always verify prices, times, and important details.
+            </p>
+            <p className="mt-2 text-xs leading-relaxed text-[var(--text-muted)]">
+              Audio is captured only while recording or listening live and discarded after transcription.
+            </p>
+          </div>
+        )}
       </header>
 
       {storageWarning && (
@@ -1758,6 +1768,10 @@ export function App() {
           onOpenHistory={() => setScreen("history")}
           onOpenSettings={() => setScreen("settings")}
           onApplyPreset={handleApplyPreset}
+          onOpenScenarioPhrasebook={(presetId) => {
+            handleApplyPreset(presetId);
+            setShowPhrasebook(true);
+          }}
           onSelectTurn={(t) => {
             if (t.status === "transcribing" || t.status === "translating") return;
             setSelectedTurn(t);
@@ -1882,32 +1896,54 @@ export function App() {
       <nav className="bottom-nav" aria-label="Bottom navigation">
         <button
           type="button"
-          onClick={() => setScreen("conversation")}
-          aria-current={screen === "conversation" ? "page" : undefined}
+          onClick={() => {
+            setShowPhrasebook(false);
+            setScreen("conversation");
+          }}
+          aria-current={!showPhrasebook && screen === "conversation" ? "page" : undefined}
           className="bottom-nav-btn"
         >
-          <MessageSquare className="h-4 w-4" />
+          <span className="nav-icon-wrap">
+            <MessageSquare
+              className="h-5 w-5"
+              fill={!showPhrasebook && screen === "conversation" ? "currentColor" : "none"}
+            />
+          </span>
           <span>Translate</span>
         </button>
         <button
           type="button"
           onClick={() => {
+            setShowPhrasebook(false);
             setErrorState(null);
             setScreen("reply");
           }}
-          aria-current={screen === "reply" ? "page" : undefined}
+          aria-current={!showPhrasebook && screen === "reply" ? "page" : undefined}
           className="bottom-nav-btn"
         >
-          <MessageSquarePlus className="h-4 w-4" />
+          <span className="nav-icon-wrap">
+            <MessageSquarePlus
+              className="h-5 w-5"
+              fill={!showPhrasebook && screen === "reply" ? "currentColor" : "none"}
+            />
+          </span>
           <span>Reply</span>
         </button>
         <button
           type="button"
-          onClick={() => setScreen("history")}
-          aria-current={screen === "history" ? "page" : undefined}
+          onClick={() => {
+            setShowPhrasebook(false);
+            setScreen("history");
+          }}
+          aria-current={!showPhrasebook && screen === "history" ? "page" : undefined}
           className="bottom-nav-btn"
         >
-          <Clock className="h-4 w-4" />
+          <span className="nav-icon-wrap">
+            <Clock
+              className="h-5 w-5"
+              fill={!showPhrasebook && screen === "history" ? "currentColor" : "none"}
+            />
+          </span>
           <span>History</span>
         </button>
         <button
@@ -1916,7 +1952,12 @@ export function App() {
           aria-current={showPhrasebook ? "page" : undefined}
           className="bottom-nav-btn"
         >
-          <BookOpen className="h-4 w-4" />
+          <span className="nav-icon-wrap">
+            <BookOpen
+              className="h-5 w-5"
+              fill={showPhrasebook ? "currentColor" : "none"}
+            />
+          </span>
           <span>Phrasebook</span>
         </button>
       </nav>

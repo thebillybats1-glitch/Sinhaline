@@ -57,9 +57,9 @@ const CONNECTIVITY_MODES: readonly { id: ConnectivityMode; label: string }[] = [
   { id: "offline", label: "Offline" }
 ];
 const THEME_MODES: readonly { id: ThemeMode; label: string }[] = [
-  { id: "system", label: "System" },
+  { id: "dark", label: "Dark" },
   { id: "light", label: "Light" },
-  { id: "dark", label: "AMOLED Dark" }
+  { id: "system", label: "System" }
 ];
 
 export function SettingsScreen({
@@ -433,20 +433,21 @@ export function SettingsScreen({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-[var(--bg)]">
-      <header className="flex shrink-0 items-center justify-between border-b border-[var(--border)] bg-[var(--bg-elev)] px-3 py-2">
+      <header className="flex shrink-0 items-center justify-between bg-[var(--bg)] px-2 py-2">
         <button
           type="button"
           onClick={onBack}
-          aria-label="Back to conversation"
-          className="flex h-11 min-w-11 items-center justify-center rounded-[var(--radius-sm)] text-[var(--text-sec)] hover:bg-[var(--bg-card-2)]"
+          aria-label="Back to translate"
+          className="flex h-12 w-12 items-center justify-center rounded-full text-[var(--text-sec)] transition-colors hover:bg-[var(--bg-card)] hover:text-[var(--text)]"
         >
           <ArrowLeft className="h-5 w-5" />
         </button>
-        <h1 className="text-base font-semibold text-[var(--text)]">Settings</h1>
-        <div className="w-11" />
+        <h2 className="text-base font-semibold text-[var(--text)]">Settings</h2>
+        <div className="w-12" />
       </header>
 
-      <main className="feed-scroll min-h-0 flex-1 space-y-4 p-4">
+      <main className="feed-scroll min-h-0 flex-1">
+        <div className="mx-auto w-full max-w-2xl space-y-4 px-4 py-3 pb-8">
         {/* App Brand & Install */}
         <section className="rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--bg-card)] p-4 shadow-xs space-y-3">
           <div className="flex items-center justify-between gap-3">
@@ -476,6 +477,35 @@ export function SettingsScreen({
               <span>Install Sinhaline App</span>
             </button>
           )}
+        </section>
+
+        {/* Appearance / Theme */}
+        <section className="rounded-[var(--radius-md)] bg-[var(--bg-card)] p-4 space-y-2.5">
+          <p className="text-base font-semibold text-[var(--text)]">Appearance</p>
+          <p className="text-sm text-[var(--text-sec)]">
+            Choose dark or light theme, or match your device setting.
+          </p>
+          <div className="grid grid-cols-3 gap-2 pt-1" role="radiogroup" aria-label="App theme">
+            {THEME_MODES.map((tm) => {
+              const selected = settings.themeMode === tm.id;
+              return (
+                <button
+                  key={tm.id}
+                  type="button"
+                  role="radio"
+                  aria-checked={selected}
+                  onClick={() => update({ themeMode: tm.id })}
+                  className={`min-h-12 rounded-[var(--radius-pill)] text-sm font-semibold transition-colors duration-150 ${
+                    selected
+                      ? "bg-[var(--accent-primary)] text-[var(--accent-on-primary)]"
+                      : "bg-[var(--bg-card-2)] text-[var(--text-sec)] hover:text-[var(--text)]"
+                  }`}
+                >
+                  {tm.label}
+                </button>
+              );
+            })}
+          </div>
         </section>
 
         {/* Backend Status */}
@@ -1078,26 +1108,6 @@ export function SettingsScreen({
 
         {/* Display Preferences */}
         <section className="rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--bg-card)] p-4 shadow-xs space-y-4">
-          <div className="space-y-1.5">
-            <p className="text-sm font-semibold text-[var(--text)]">Theme</p>
-            <div className="grid grid-cols-3 gap-2">
-              {THEME_MODES.map((tm) => (
-                <button
-                  key={tm.id}
-                  type="button"
-                  onClick={() => update({ themeMode: tm.id })}
-                  className={`min-h-11 rounded-[var(--radius-pill)] text-xs font-semibold ${
-                    settings.themeMode === tm.id
-                      ? "bg-[var(--cta-bg)] text-[var(--cta-text)]"
-                      : "border border-[var(--border)] bg-[var(--bg-card-2)] text-[var(--text-sec)]"
-                  }`}
-                >
-                  {tm.label}
-                </button>
-              ))}
-            </div>
-          </div>
-
           <div className="flex items-center justify-between gap-3">
             <div>
               <p className="text-sm font-semibold text-[var(--text)]">
@@ -1228,6 +1238,7 @@ export function SettingsScreen({
             </button>
           )}
         </section>
+        </div>
       </main>
     </div>
   );
