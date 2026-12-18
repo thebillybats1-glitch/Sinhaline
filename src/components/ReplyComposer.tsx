@@ -270,8 +270,8 @@ export function ReplyComposer({
   }
 
   return (
-    <div className="flex h-full flex-col bg-[var(--bg)]">
-      <header className="flex items-center justify-between border-b border-[var(--border)] bg-[var(--bg-elev)] px-3 pb-2.5 pt-[max(0.625rem,env(safe-area-inset-top))]">
+    <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-[var(--bg)]">
+      <header className="flex shrink-0 items-center justify-between border-b border-[var(--border)] bg-[var(--bg-elev)] px-3 py-2">
         <button
           type="button"
           onClick={() => {
@@ -288,7 +288,7 @@ export function ReplyComposer({
         <div className="w-11" />
       </header>
 
-      <main className="flex-1 space-y-4 overflow-y-auto p-4">
+      <main className="feed-scroll min-h-0 flex-1 space-y-4 p-4">
         {/* English Input */}
         <div className="space-y-2 rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--bg-card)] p-3.5 shadow-xs">
           <label

@@ -1582,11 +1582,11 @@ export function App() {
 
   const screenLabel =
     screen === "conversation"
-      ? "Live Thread"
+      ? "Translate"
       : screen === "reply"
         ? "Reply Composer"
         : screen === "history"
-          ? "Conversations"
+          ? "History"
           : "Settings";
 
   return (
@@ -1616,7 +1616,7 @@ export function App() {
           className="nav-item"
         >
           <MessageSquare className="h-4 w-4 shrink-0" />
-          <span>Conversation</span>
+          <span>Translate</span>
         </button>
         <button
           type="button"
@@ -1673,11 +1673,20 @@ export function App() {
             </svg>
           </span>
           <div className="min-w-0">
-            <div className="truncate text-sm font-semibold text-[var(--text)]">
-              Sinhaline
+            <div className="truncate text-sm font-semibold leading-tight text-[var(--text)]">
+              {screen === "conversation" ? activeConversation.title : "Sinhaline"}
             </div>
-            <div id="desktop-crumb" className="truncate font-mono text-[10px] text-[var(--text-muted)]">
-              {screenLabel} · {effectiveRoute}
+            <div
+              id="desktop-crumb"
+              className={`truncate text-[11px] leading-tight ${
+                screen === "conversation" && activeConversation.note
+                  ? "text-[var(--accent-soft-text)]"
+                  : "text-[var(--text-muted)]"
+              }`}
+            >
+              {screen === "conversation"
+                ? activeConversation.note || "Sinhaline"
+                : `${screenLabel} · ${effectiveRoute}`}
             </div>
           </div>
         </div>
@@ -1728,7 +1737,7 @@ export function App() {
           </button>
         </div>
       )}
-      <div className="main-content min-h-0 flex-1">
+      <div className="main-content">
       {screen === "conversation" && (
         <ConversationScreen
           conversation={activeConversation}
@@ -1878,7 +1887,7 @@ export function App() {
           className="bottom-nav-btn"
         >
           <MessageSquare className="h-4 w-4" />
-          <span>Thread</span>
+          <span>Translate</span>
         </button>
         <button
           type="button"
