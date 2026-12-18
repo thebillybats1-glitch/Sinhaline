@@ -127,20 +127,29 @@ class SinhalineOfflineSttPlugin : Plugin() {
                         }
                         item.put("sizeBytes", size)
                         item.put("lastModifiedMs", file.lastModified())
+                        val validation = SttModelValidator.validate(file, file.name)
+                        item.put("valid", validation.valid)
+                        validation.errorMessage?.let { item.put("invalidReason", it) }
                         installedFiles.put(item)
                     }
 
                 val sherpaLinked = sherpaWhisper.isLinked()
                 val whisperCppReady = WhisperNativeBridge.isReady()
+                val supportedRuntimes = JSArray()
+                if (whisperCppReady) supportedRuntimes.put("whisper-ggml")
+                if (sherpaLinked) supportedRuntimes.put("sherpa-onnx")
 
                 val ret = JSObject()
                 ret.put("supported", true)
                 ret.put("nativeBackendReady", sherpaLinked || whisperCppReady)
+                ret.put("whisperCppReady", whisperCppReady)
+                ret.put("sherpaOnnxReady", sherpaLinked)
+                ret.put("supportedRuntimes", supportedRuntimes)
                 ret.put(
                     "sttBackend",
                     activeSttBackend ?: when {
-                        sherpaLinked -> "sherpa-onnx"
                         whisperCppReady -> "whisper.cpp"
+                        sherpaLinked -> "sherpa-onnx"
                         else -> "none"
                     }
                 )
@@ -149,7 +158,12 @@ class SinhalineOfflineSttPlugin : Plugin() {
                 ret.put("installedFiles", installedFiles)
                 ret.put("loadedModelId", loadedModelId)
                 ret.put("loadedFilename", loadedFilename)
-                if (!sherpaLinked && !whisperCppReady) {
+                if (!whisperCppReady && sherpaLinked) {
+                    ret.put(
+                        "backendNote",
+                        "sherpa-onnx is linked, but native whisper.cpp (libsinhaline_whisper.so) is not built in this APK yet. Single-file GGML/GGUF .bin models require building whisper.cpp or using a sherpa-onnx Whisper ONNX pack."
+                    )
+                } else if (!sherpaLinked && !whisperCppReady) {
                     WhisperNativeBridge.statusNote()?.let { ret.put("backendNote", it) }
                 }
 
@@ -294,6 +308,12 @@ class SinhalineOfflineSttPlugin : Plugin() {
                 }
 
                 emitDownloadProgress(filename, bytesDownloaded, totalBytes)
+                val validation = SttModelValidator.validate(partFile, filename)
+                if (!validation.valid) {
+                    partFile.delete()
+                    call.reject(validation.errorMessage ?: "Invalid Whisper model file: $filename")
+                    return@execute
+                }
                 val actualSha = computeSha256(partFile)
 
                 if (!expectedSha256.isNullOrEmpty() && actualSha != expectedSha256) {
@@ -374,6 +394,13 @@ class SinhalineOfflineSttPlugin : Plugin() {
                         }
                         dst.flush()
                     }
+                }
+
+                val validation = SttModelValidator.validate(partFile, finalFilename)
+                if (!validation.valid) {
+                    partFile.delete()
+                    call.reject(validation.errorMessage ?: "Invalid Whisper model file: $finalFilename")
+                    return@execute
                 }
 
                 val sha256 = digest.digest().joinToString("") { "%02x".format(it) }
@@ -497,6 +524,11 @@ class SinhalineOfflineSttPlugin : Plugin() {
                 val modelFile = File(modelsDir, requestedFilename)
                 if (!modelFile.exists() || modelFile.length() <= 0L) {
                     call.reject("Model file not found in app storage: ${modelFile.name}")
+                    return@withSttExclusive
+                }
+                val validation = SttModelValidator.validate(modelFile, requestedFilename)
+                if (!validation.valid) {
+                    call.reject(validation.errorMessage ?: "Invalid Whisper model file: $requestedFilename")
                     return@withSttExclusive
                 }
 

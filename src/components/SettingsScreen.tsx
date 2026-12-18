@@ -12,7 +12,9 @@ import {
   Volume2
 } from "lucide-react";
 import {
-  DEFAULT_NLLB_TRANSLATE_MODEL,
+  DEFAULT_NLLB_ONNX_TRANSLATE_MODEL,
+  isComingSoonTranslateRuntime,
+  resolveDefaultTranslateModel,
   TRANSLATE_RUNTIME_LABELS,
   type OfflineTranslateOverview
 } from "../../lib/llm/offline/model-translator";
@@ -295,7 +297,9 @@ export function SettingsScreen({
     setTranslateModelBusy("Downloading translation model...");
     try {
       const entry =
-        translateOverview?.activeModel ?? DEFAULT_NLLB_TRANSLATE_MODEL;
+        translateOverview?.activeModel ??
+        translateOverview?.defaultModel ??
+        resolveDefaultTranslateModel(translateOverview?.supportedRuntimes ?? []);
       await offlineTranslateManager.downloadTranslateModel({
         url: trimmed,
         entry,
@@ -422,6 +426,20 @@ export function SettingsScreen({
   );
   const translateManifestModels = (translateOverview?.manifest.models ?? []).filter(
     (m) => m.kind === "translate"
+  );
+  const effectiveDefaultTranslateModel =
+    translateOverview?.defaultModel ??
+    resolveDefaultTranslateModel(translateOverview?.supportedRuntimes ?? []);
+  const displayTranslateModel =
+    translateOverview?.activeModel ?? effectiveDefaultTranslateModel;
+  const displayTranslateComingSoon = isComingSoonTranslateRuntime(
+    displayTranslateModel.runtime,
+    translateOverview?.supportedRuntimes ?? []
+  );
+  const showComingSoonNllbOnnxSlot = Boolean(
+    translateOverview &&
+      isComingSoonTranslateRuntime("nllb-onnx", translateOverview.supportedRuntimes) &&
+      !translateManifestModels.some((m) => m.runtime === "nllb-onnx")
   );
   const getInstalledFileSize = (
     files: readonly { filename: string; sizeBytes: number }[] | undefined,
@@ -683,20 +701,24 @@ export function SettingsScreen({
             </div>
             <span
               className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
-                offlineOverview?.activeModelInstalled && offlineOverview.nativeBackendReady
-                  ? "bg-[var(--bg-card-2)] text-[var(--green)]"
-                  : offlineOverview?.supported
-                    ? "bg-[var(--bg-card-2)] text-[var(--accent-score)]"
-                    : "bg-[var(--bg-card-2)] text-[var(--text-sec)]"
+                offlineOverview?.supported && !offlineOverview.activeModelValid
+                  ? "bg-[var(--bg-card-2)] text-[var(--accent-alert)]"
+                  : offlineOverview?.activeModelInstalled && offlineOverview.activeModelBackendReady
+                    ? "bg-[var(--bg-card-2)] text-[var(--green)]"
+                    : offlineOverview?.supported
+                      ? "bg-[var(--bg-card-2)] text-[var(--accent-score)]"
+                      : "bg-[var(--bg-card-2)] text-[var(--text-sec)]"
               }`}
             >
-              {offlineOverview?.activeModelInstalled && offlineOverview.nativeBackendReady
-                ? offlineOverview.loadedFilename
-                  ? "Loaded"
-                  : "Installed"
-                : offlineOverview?.supported
-                  ? "Not Installed"
-                  : "Android APK"}
+              {offlineOverview?.supported && !offlineOverview.activeModelValid
+                ? "Invalid Format"
+                : offlineOverview?.activeModelInstalled && offlineOverview.activeModelBackendReady
+                  ? offlineOverview.loadedFilename
+                    ? "Loaded"
+                    : "Installed"
+                  : offlineOverview?.supported
+                    ? "Not Installed"
+                    : "Android APK"}
             </span>
           </div>
 
@@ -719,11 +741,13 @@ export function SettingsScreen({
                   </p>
                   <p className="text-[11px] text-[var(--text-muted)]">
                     Status:{" "}
-                    {offlineOverview.activeModelInstalled
-                      ? offlineOverview.loadedFilename === offlineOverview.activeModel.filename
-                        ? "Loaded in memory"
-                        : "Installed on device"
-                      : "File missing — import or download once"}
+                    {!offlineOverview.activeModelValid
+                      ? "Invalid file format — remove and import a valid GGML/GGUF model"
+                      : offlineOverview.activeModelInstalled
+                        ? offlineOverview.loadedFilename === offlineOverview.activeModel.filename
+                          ? "Loaded in memory"
+                          : "Installed on device"
+                        : "File missing — import or download once"}
                   </p>
                 </div>
               )}
@@ -736,11 +760,12 @@ export function SettingsScreen({
                   <div className="space-y-1.5">
                     {sttManifestModels.map((model) => {
                       const isActive = offlineOverview.activeModel?.id === model.id;
-                      const diskSize = getInstalledFileSize(
-                        offlineOverview.installedFiles,
-                        model.filename
+                      const matchedFile = offlineOverview.installedFiles.find(
+                        (f) => f.filename === model.filename && f.sizeBytes > 0
                       );
+                      const diskSize = matchedFile?.sizeBytes;
                       const isInstalledFile = Boolean(diskSize);
+                      const isValidFile = matchedFile ? matchedFile.valid !== false : true;
                       const sizeLabel = formatMb(diskSize ?? model.sizeBytes);
                       return (
                         <div
@@ -763,12 +788,18 @@ export function SettingsScreen({
                               )}
                               <span
                                 className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${
-                                  isInstalledFile
-                                    ? "bg-[var(--bg-card-2)] text-[var(--green)]"
-                                    : "bg-[var(--bg-card-2)] text-[var(--text-muted)]"
+                                  isInstalledFile && !isValidFile
+                                    ? "bg-[var(--bg-card-2)] text-[var(--accent-alert)]"
+                                    : isInstalledFile
+                                      ? "bg-[var(--bg-card-2)] text-[var(--green)]"
+                                      : "bg-[var(--bg-card-2)] text-[var(--text-muted)]"
                                 }`}
                               >
-                                {isInstalledFile ? "Installed" : "Not installed"}
+                                {isInstalledFile
+                                  ? isValidFile
+                                    ? "Installed"
+                                    : "Invalid format"
+                                  : "Not installed"}
                               </span>
                             </div>
                             <p className="mt-0.5 truncate font-mono text-[11px] text-[var(--text-muted)]">
@@ -776,7 +807,7 @@ export function SettingsScreen({
                               {sizeLabel ? ` · ${sizeLabel}` : ""}
                             </p>
                           </div>
-                          {!isActive && isInstalledFile && (
+                          {!isActive && isInstalledFile && isValidFile && (
                             <button
                               type="button"
                               disabled={Boolean(sttModelBusy)}
@@ -793,7 +824,13 @@ export function SettingsScreen({
                 </div>
               )}
 
-              {!offlineOverview.nativeBackendReady && offlineOverview.backendNote && (
+              {!offlineOverview.activeModelValid && offlineOverview.activeModelInvalidReason && (
+                <p className="rounded-[var(--radius-sm)] border border-[var(--accent-alert)]/40 bg-[var(--bg-card)] p-2.5 text-xs text-[var(--accent-alert)]">
+                  {offlineOverview.activeModelInvalidReason}
+                </p>
+              )}
+
+              {!offlineOverview.activeModelBackendReady && offlineOverview.backendNote && (
                 <p className="rounded-[var(--radius-sm)] border border-[var(--border-strong)] bg-[var(--bg-card-2)] p-2.5 text-xs text-[var(--accent-score)]">
                   {offlineOverview.backendNote}
                 </p>
@@ -844,7 +881,7 @@ export function SettingsScreen({
                   <span>Import .bin / .gguf</span>
                 </button>
 
-                {offlineOverview.activeModelInstalled && offlineOverview.nativeBackendReady && (
+                {offlineOverview.activeModelInstalled && offlineOverview.activeModelBackendReady && (
                   <button
                     type="button"
                     disabled={Boolean(sttModelBusy)}
@@ -855,7 +892,13 @@ export function SettingsScreen({
                   </button>
                 )}
 
-                {offlineOverview.activeModel && offlineOverview.activeModelInstalled && (
+                {offlineOverview.activeModel &&
+                  Boolean(
+                    getInstalledFileSize(
+                      offlineOverview.installedFiles,
+                      offlineOverview.activeModel.filename
+                    )
+                  ) && (
                   <button
                     type="button"
                     disabled={Boolean(sttModelBusy)}
@@ -895,11 +938,20 @@ export function SettingsScreen({
               <Cpu className="h-4 w-4 text-[var(--accent-primary)]" />
               <span>Offline Translation</span>
             </div>
-            <span className="rounded-full bg-[var(--bg-card-2)] px-2.5 py-0.5 text-[11px] font-semibold text-[var(--green)]">
-              {translateOverview?.activeModelInstalled &&
-              translateOverview.nativeBackendReady
-                ? "Model Ready"
-                : "Phrasebook Active"}
+            <span
+              className={`rounded-full bg-[var(--bg-card-2)] px-2.5 py-0.5 text-[11px] font-semibold ${
+                translateOverview?.activeModelInstalled && !translateOverview.activeRuntimeSupported
+                  ? "text-[var(--accent-score)]"
+                  : "text-[var(--green)]"
+              }`}
+            >
+              {translateOverview?.activeModelInstalled && translateOverview.activeRuntimeSupported
+                ? translateOverview.loadedFilename === translateOverview.activeModel?.filename
+                  ? "Loaded (Layer 2)"
+                  : "Layer 2 Ready"
+                : translateOverview?.activeModelInstalled
+                  ? "Incompatible Model"
+                  : "Phrasebook Active"}
             </span>
           </div>
 
@@ -919,25 +971,54 @@ export function SettingsScreen({
           ) : (
             <div className="space-y-2.5">
               <div className="rounded-[var(--radius-sm)] border border-[var(--border)] bg-[var(--bg-card-2)] p-3 text-xs space-y-1">
-                <p className="font-semibold text-[var(--text)]">
-                  Layer 2: {translateOverview.activeModel?.name ?? DEFAULT_NLLB_TRANSLATE_MODEL.name}
-                </p>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <p className="font-semibold text-[var(--text)]">
+                    Layer 2: {displayTranslateModel.name}
+                  </p>
+                  {displayTranslateComingSoon && (
+                    <span className="rounded-full border border-[var(--border-strong)] bg-[var(--bg-card)] px-2 py-0.5 text-[10px] font-semibold text-[var(--accent-score)]">
+                      Coming soon
+                    </span>
+                  )}
+                </div>
                 <p className="font-mono text-[11px] text-[var(--text-sec)]">
-                  {translateOverview.activeModel?.filename ?? DEFAULT_NLLB_TRANSLATE_MODEL.filename}
-                  {translateOverview.activeModel?.runtime
-                    ? ` · ${(TRANSLATE_RUNTIME_LABELS as Record<string, string>)[translateOverview.activeModel.runtime] ?? translateOverview.activeModel.runtime}`
+                  {displayTranslateModel.filename}
+                  {displayTranslateModel.runtime
+                    ? ` · ${(TRANSLATE_RUNTIME_LABELS as Record<string, string>)[displayTranslateModel.runtime] ?? displayTranslateModel.runtime}`
                     : ""}
                 </p>
-                  <p className="text-[11px] text-[var(--text-muted)]">
+                <p className="text-[11px] text-[var(--text-muted)]">
                   Status:{" "}
-                  {translateOverview.activeModelInstalled
-                    ? translateOverview.loadedFilename ===
-                      translateOverview.activeModel?.filename
-                      ? "Loaded in memory"
-                      : "Installed in filesDir/models"
-                    : "Not installed — import or download a quantized NLLB, GGUF, or LiteRT-LM model"}
+                  {displayTranslateComingSoon
+                    ? "Runtime coming soon — manifest and UI are ready for the fine-tuned NLLB ONNX model"
+                    : translateOverview.activeModelInstalled
+                      ? !translateOverview.activeRuntimeSupported
+                        ? `Installed, but runtime '${translateOverview.activeModel?.runtime}' is not linked (linked: ${translateOverview.supportedRuntimes.join(", ") || "none"})`
+                        : translateOverview.loadedFilename ===
+                          translateOverview.activeModel?.filename
+                          ? "Loaded in memory"
+                          : "Installed in filesDir/models"
+                      : `Not installed — import or download a model for linked runtime (${translateOverview.supportedRuntimes.join(", ") || "none"})`}
                 </p>
               </div>
+
+              {showComingSoonNllbOnnxSlot && (
+                <div className="flex items-center justify-between gap-2 rounded-[var(--radius-sm)] border border-dashed border-[var(--border-strong)] bg-[var(--bg-card)] p-2.5 text-xs">
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <p className="truncate font-semibold text-[var(--text)]">
+                        {DEFAULT_NLLB_ONNX_TRANSLATE_MODEL.name}
+                      </p>
+                      <span className="rounded-full bg-[var(--bg-card-2)] px-2 py-0.5 text-[10px] font-semibold text-[var(--accent-score)]">
+                        Coming soon
+                      </span>
+                    </div>
+                    <p className="mt-0.5 truncate font-mono text-[11px] text-[var(--text-muted)]">
+                      {DEFAULT_NLLB_ONNX_TRANSLATE_MODEL.filename} · {TRANSLATE_RUNTIME_LABELS["nllb-onnx"]}
+                    </p>
+                  </div>
+                </div>
+              )}
 
               {translateManifestModels.length > 0 && (
                 <div className="space-y-1.5">
@@ -952,6 +1033,10 @@ export function SettingsScreen({
                         model.filename
                       );
                       const isInstalledFile = Boolean(diskSize);
+                      const isComingSoon = isComingSoonTranslateRuntime(
+                        model.runtime,
+                        translateOverview.supportedRuntimes
+                      );
                       const sizeLabel = formatMb(diskSize ?? model.sizeBytes);
                       return (
                         <div
@@ -970,6 +1055,11 @@ export function SettingsScreen({
                               {isActive && (
                                 <span className="rounded-full bg-[var(--cta-bg)] px-2 py-0.5 text-[10px] font-semibold text-[var(--cta-text)]">
                                   Active
+                                </span>
+                              )}
+                              {isComingSoon && (
+                                <span className="rounded-full bg-[var(--bg-card-2)] px-2 py-0.5 text-[10px] font-semibold text-[var(--accent-score)]">
+                                  Coming soon
                                 </span>
                               )}
                               <span
@@ -1060,7 +1150,7 @@ export function SettingsScreen({
                 </button>
 
                 {translateOverview.activeModelInstalled &&
-                  translateOverview.nativeBackendReady && (
+                  translateOverview.activeRuntimeSupported && (
                     <button
                       type="button"
                       disabled={Boolean(translateModelBusy)}
@@ -1090,7 +1180,7 @@ export function SettingsScreen({
                   type="url"
                   value={translateModelUrl}
                   onChange={(e) => setTranslateModelUrl(e.target.value)}
-                  placeholder="https://.../nllb-200-distilled-600m-int8.ct2"
+                  placeholder={`https://.../${displayTranslateModel.filename}`}
                   className="min-h-10 flex-1 rounded-[var(--radius-sm)] border border-[var(--border-strong)] bg-[var(--bg-card-2)] px-3 text-xs text-[var(--text)] focus:border-[var(--accent-primary)] focus:outline-none"
                 />
                 <button

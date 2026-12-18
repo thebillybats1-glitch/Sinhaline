@@ -47,6 +47,11 @@ export function uint8ArrayToBase64(bytes: Uint8Array): string {
 export interface OfflineSttOverview {
   supported: boolean;
   nativeBackendReady: boolean;
+  whisperCppReady: boolean;
+  sherpaOnnxReady: boolean;
+  activeModelBackendReady: boolean;
+  activeModelValid: boolean;
+  activeModelInvalidReason?: string;
   modelsDir: string;
   manifest: OfflineModelManifest;
   activeModel: OfflineModelEntry | null;
@@ -94,6 +99,10 @@ export class NativeWhisperAdapter implements SpeechToText {
       return {
         supported: false,
         nativeBackendReady: false,
+        whisperCppReady: false,
+        sherpaOnnxReady: false,
+        activeModelBackendReady: false,
+        activeModelValid: false,
         modelsDir: "",
         manifest: createDefaultManifest(),
         activeModel: getActiveModel(createDefaultManifest(), "stt"),
@@ -114,16 +123,31 @@ export class NativeWhisperAdapter implements SpeechToText {
     }
 
     const activeModel = getActiveModel(manifest, "stt");
-    const activeModelInstalled = Boolean(
-      activeModel &&
-        status.installedFiles.some(
+    const activeInstalledFile = activeModel
+      ? status.installedFiles.find(
           (f) => f.filename === activeModel.filename && f.sizeBytes > 0
         )
-    );
+      : undefined;
+    const activeModelValid = activeInstalledFile
+      ? activeInstalledFile.valid !== false
+      : true;
+    const activeModelInstalled = Boolean(activeInstalledFile && activeModelValid);
+
+    const whisperCppReady = status.whisperCppReady ?? status.nativeBackendReady;
+    const sherpaOnnxReady = status.sherpaOnnxReady ?? false;
+    const activeModelBackendReady =
+      activeModel?.runtime === "whisper-ggml"
+        ? whisperCppReady
+        : status.nativeBackendReady;
 
     return {
       supported: status.supported,
       nativeBackendReady: status.nativeBackendReady,
+      whisperCppReady,
+      sherpaOnnxReady,
+      activeModelBackendReady,
+      activeModelValid,
+      activeModelInvalidReason: activeInstalledFile?.invalidReason,
       modelsDir: status.modelsDir,
       manifest,
       activeModel,
@@ -139,8 +163,9 @@ export class NativeWhisperAdapter implements SpeechToText {
     const overview = await this.getOverview();
     return (
       overview.supported &&
-      overview.nativeBackendReady &&
-      overview.activeModelInstalled
+      overview.activeModelBackendReady &&
+      overview.activeModelInstalled &&
+      overview.activeModelValid
     );
   }
 
@@ -165,11 +190,18 @@ export class NativeWhisperAdapter implements SpeechToText {
         { code: "SERVER_ERROR", engineId: this.id }
       );
     }
-    if (!overview.nativeBackendReady) {
+    if (!overview.activeModelBackendReady) {
       throw new SttError(
         overview.backendNote ||
           "Native whisper.cpp library is not built into this APK yet.",
         { code: "SERVER_ERROR", engineId: this.id }
+      );
+    }
+    if (!overview.activeModelValid) {
+      throw new SttError(
+        overview.activeModelInvalidReason ||
+          "Active Whisper model file has an invalid binary format. Remove it and import a valid GGML/GGUF model.",
+        { code: "BAD_REQUEST", engineId: this.id }
       );
     }
     if (!overview.activeModel || !overview.activeModelInstalled) {

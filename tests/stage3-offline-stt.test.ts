@@ -300,9 +300,40 @@ describe("NativeWhisperAdapter & OfflineSttModelManager", () => {
     expect(res.text).toBe("මීටරේට යන්න පුළුවන්ද");
   });
 
-  it("includes native Android Kotlin plugin, JNI C++, and CMake files in android/", () => {
+  it("reports isReady() === false when active file is invalid (e.g. pytorch_model.bin) or whisperCppReady is false", async () => {
+    const { plugin: invalidFilePlugin } = createMockOfflinePlugin({
+      whisperCppReady: true,
+      sherpaOnnxReady: true,
+      installedFiles: [
+        {
+          filename: DEFAULT_SINHASPEECH_STT_MODEL.filename,
+          sizeBytes: 2_346_500_000,
+          valid: false,
+          invalidReason: "Rejected: raw PyTorch checkpoint (ZIP/pickle)"
+        }
+      ]
+    });
+    const invalidAdapter = new NativeWhisperAdapter({ plugin: invalidFilePlugin });
+    const invalidOverview = await invalidAdapter.getOverview();
+    expect(invalidOverview.activeModelValid).toBe(false);
+    expect(invalidOverview.activeModelInstalled).toBe(false);
+    expect(await invalidAdapter.isReady()).toBe(false);
+
+    const { plugin: sherpaOnlyPlugin } = createMockOfflinePlugin({
+      nativeBackendReady: true,
+      whisperCppReady: false,
+      sherpaOnnxReady: true
+    });
+    const sherpaOnlyAdapter = new NativeWhisperAdapter({ plugin: sherpaOnlyPlugin });
+    const sherpaOnlyOverview = await sherpaOnlyAdapter.getOverview();
+    expect(sherpaOnlyOverview.activeModelBackendReady).toBe(false);
+    expect(await sherpaOnlyAdapter.isReady()).toBe(false);
+  });
+
+  it("includes native Android Kotlin plugin, validator, JNI C++, and CMake files in android/", () => {
     const requiredNativeFiles = [
       "android/app/src/main/java/lk/sinhaline/app/stt/SinhalineOfflineSttPlugin.kt",
+      "android/app/src/main/java/lk/sinhaline/app/stt/SttModelValidator.kt",
       "android/app/src/main/java/lk/sinhaline/app/stt/WhisperNativeBridge.kt",
       "android/app/src/main/cpp/CMakeLists.txt",
       "android/app/src/main/cpp/whisper_jni.cpp"
@@ -319,5 +350,6 @@ describe("NativeWhisperAdapter & OfflineSttModelManager", () => {
     expect(sttPluginSrc).toContain("synchronized(MANIFEST_LOCK)");
     expect(sttPluginSrc).toContain("UUID.randomUUID()");
     expect(sttPluginSrc).toContain("unloadIfFilenameLoaded");
+    expect(sttPluginSrc).toContain("SttModelValidator.validate(");
   });
 });

@@ -67,6 +67,18 @@ export const DEFAULT_GGUF_TRANSLATE_MODEL: OfflineModelEntry = {
   language: "si-en"
 };
 
+export const DEFAULT_NLLB_ONNX_TRANSLATE_MODEL: OfflineModelEntry = {
+  id: "nllb-200-distilled-600m-onnx",
+  kind: "translate",
+  runtime: "nllb-onnx",
+  name: "NLLB-200 Distilled 600M (ONNX INT8, SI↔EN)",
+  filename: "nllb-200-distilled-600m-int8.onnx",
+  version: "finetuned-onnx-int8",
+  quantization: "int8",
+  language: "si-en",
+  sourceRepo: "facebook/nllb-200-distilled-600M"
+};
+
 export const DEFAULT_LITERT_LM_TRANSLATE_MODEL: OfflineModelEntry = {
   id: "gemma-4-e2b-it-litertlm",
   kind: "translate",
@@ -78,12 +90,130 @@ export const DEFAULT_LITERT_LM_TRANSLATE_MODEL: OfflineModelEntry = {
   language: "si-en"
 };
 
+export const COMING_SOON_TRANSLATE_RUNTIMES: readonly OfflineTranslateRuntime[] = [
+  "nllb-onnx"
+];
+
 export const TRANSLATE_RUNTIME_LABELS: Record<OfflineTranslateRuntime, string> = {
   "nllb-ct2": "NLLB-200 CTranslate2",
   "nllb-onnx": "NLLB-200 ONNX",
   "gguf-llm": "llama.cpp GGUF",
   "litert-lm": "LiteRT-LM"
 };
+
+export function isComingSoonTranslateRuntime(
+  runtime: string,
+  supportedRuntimes: readonly OfflineTranslateRuntime[] = []
+): boolean {
+  if (!isTranslateRuntime(runtime)) return false;
+  return (
+    COMING_SOON_TRANSLATE_RUNTIMES.includes(runtime) &&
+    !supportedRuntimes.includes(runtime)
+  );
+}
+
+/**
+ * Selects the default Layer 2 translation model based on which native runtimes
+ * are actually linked in the APK. Never hardcodes `litert-lm` when another
+ * runtime is available or when no runtime is linked.
+ */
+export function resolveDefaultTranslateModel(
+  supportedRuntimes: readonly OfflineTranslateRuntime[] = []
+): OfflineModelEntry {
+  const priorityOrder: readonly OfflineTranslateRuntime[] = [
+    "nllb-onnx",
+    "nllb-ct2",
+    "gguf-llm",
+    "litert-lm"
+  ];
+  for (const rt of priorityOrder) {
+    if (supportedRuntimes.includes(rt)) {
+      switch (rt) {
+        case "nllb-onnx":
+          return DEFAULT_NLLB_ONNX_TRANSLATE_MODEL;
+        case "nllb-ct2":
+          return DEFAULT_NLLB_TRANSLATE_MODEL;
+        case "gguf-llm":
+          return DEFAULT_GGUF_TRANSLATE_MODEL;
+        case "litert-lm":
+          return DEFAULT_LITERT_LM_TRANSLATE_MODEL;
+      }
+    }
+  }
+  return DEFAULT_NLLB_ONNX_TRANSLATE_MODEL;
+}
+
+/**
+ * Migrates legacy uninstalled `nllb-ct2` manifest entries to the `nllb-onnx`
+ * runtime slot when `nllb-ct2` is not linked in the APK.
+ */
+export function migrateLegacyTranslateManifest(
+  manifest: OfflineModelManifest,
+  opts?: {
+    supportedRuntimes?: readonly OfflineTranslateRuntime[];
+    installedFiles?: readonly InstalledModelFile[];
+  }
+): { manifest: OfflineModelManifest; migrated: boolean } {
+  const supported = opts?.supportedRuntimes ?? [];
+  if (supported.includes("nllb-ct2")) {
+    return { manifest, migrated: false };
+  }
+
+  const installedSet = new Set(
+    (opts?.installedFiles ?? [])
+      .filter((f) => f.sizeBytes > 0)
+      .map((f) => f.filename)
+  );
+
+  let migrated = false;
+  let nextActiveTranslateId = manifest.activeTranslateModelId;
+  const seenIds = new Set<string>();
+  const nextModels: OfflineModelEntry[] = [];
+
+  for (const entry of manifest.models) {
+    if (
+      entry.kind === "translate" &&
+      entry.runtime === "nllb-ct2" &&
+      !installedSet.has(entry.filename)
+    ) {
+      migrated = true;
+      const replacement: OfflineModelEntry =
+        entry.id === DEFAULT_NLLB_TRANSLATE_MODEL.id
+          ? { ...DEFAULT_NLLB_ONNX_TRANSLATE_MODEL }
+          : {
+              ...entry,
+              runtime: "nllb-onnx",
+              filename: entry.filename.replace(/\.ct2$/i, ".onnx")
+            };
+      if (nextActiveTranslateId === entry.id) {
+        nextActiveTranslateId = replacement.id;
+      }
+      if (!seenIds.has(replacement.id)) {
+        seenIds.add(replacement.id);
+        nextModels.push(replacement);
+      }
+      continue;
+    }
+
+    if (!seenIds.has(entry.id)) {
+      seenIds.add(entry.id);
+      nextModels.push(entry);
+    }
+  }
+
+  if (!migrated) {
+    return { manifest, migrated: false };
+  }
+
+  return {
+    manifest: {
+      ...manifest,
+      ...(nextActiveTranslateId ? { activeTranslateModelId: nextActiveTranslateId } : {}),
+      models: nextModels
+    },
+    migrated: true
+  };
+}
 
 export interface OfflineModelTranslator {
   readonly id: string;
@@ -121,6 +251,8 @@ export interface OfflineTranslateOverview {
   supported: boolean;
   nativeBackendReady: boolean;
   supportedRuntimes: OfflineTranslateRuntime[];
+  activeRuntimeSupported: boolean;
+  defaultModel: OfflineModelEntry;
   modelsDir: string;
   manifest: OfflineModelManifest;
   activeModel: OfflineModelEntry | null;
@@ -146,7 +278,8 @@ export function inferTranslateRuntimeFromFilename(
   }
   if (lower.endsWith(".gguf")) return "gguf-llm";
   if (lower.endsWith(".onnx") || lower.includes("onnx")) return "nllb-onnx";
-  return "nllb-ct2";
+  if (lower.endsWith(".ct2")) return "nllb-ct2";
+  return "nllb-onnx";
 }
 
 export function isTranslateRuntime(
@@ -184,6 +317,8 @@ export class CapacitorOfflineModelTranslator implements OfflineModelTranslator {
         supported: false,
         nativeBackendReady: false,
         supportedRuntimes: [],
+        activeRuntimeSupported: false,
+        defaultModel: resolveDefaultTranslateModel([]),
         modelsDir: "",
         manifest,
         activeModel: getActiveModel(manifest, "translate"),
@@ -195,6 +330,8 @@ export class CapacitorOfflineModelTranslator implements OfflineModelTranslator {
       };
     }
 
+    const supportedRuntimes = status.supportedRuntimes ?? [];
+
     let manifest: OfflineModelManifest;
     try {
       manifest = status.manifestJson
@@ -204,6 +341,17 @@ export class CapacitorOfflineModelTranslator implements OfflineModelTranslator {
       manifest = createDefaultManifest();
     }
 
+    const migration = migrateLegacyTranslateManifest(manifest, {
+      supportedRuntimes,
+      installedFiles: status.installedFiles
+    });
+    manifest = migration.manifest;
+    if (migration.migrated && status.manifestJson) {
+      await this.plugin
+        .saveManifest({ manifestJson: serializeOfflineManifest(manifest) })
+        .catch(() => {});
+    }
+
     const activeModel = getActiveModel(manifest, "translate");
     const activeModelInstalled = Boolean(
       activeModel &&
@@ -211,11 +359,20 @@ export class CapacitorOfflineModelTranslator implements OfflineModelTranslator {
           (f) => f.filename === activeModel.filename && f.sizeBytes > 0
         )
     );
+    const activeRuntimeSupported = Boolean(
+      status.nativeBackendReady &&
+        activeModel &&
+        isTranslateRuntime(activeModel.runtime) &&
+        (supportedRuntimes.length === 0 ||
+          supportedRuntimes.includes(activeModel.runtime))
+    );
 
     return {
       supported: status.supported,
       nativeBackendReady: status.nativeBackendReady,
-      supportedRuntimes: status.supportedRuntimes ?? [],
+      supportedRuntimes,
+      activeRuntimeSupported,
+      defaultModel: resolveDefaultTranslateModel(supportedRuntimes),
       modelsDir: status.modelsDir,
       manifest,
       activeModel,
@@ -271,11 +428,12 @@ export class CapacitorOfflineModelTranslator implements OfflineModelTranslator {
     if (!overview.activeModel || !overview.activeModelInstalled) {
       throw new Error("No offline translation model is installed in filesDir/models.");
     }
-    const runtime: OfflineTranslateRuntime = isTranslateRuntime(
-      overview.activeModel.runtime
-    )
-      ? overview.activeModel.runtime
-      : "nllb-ct2";
+    if (!isTranslateRuntime(overview.activeModel.runtime)) {
+      throw new Error(
+        `Unsupported offline translation runtime: ${overview.activeModel.runtime}`
+      );
+    }
+    const runtime: OfflineTranslateRuntime = overview.activeModel.runtime;
 
     if (
       overview.loadedFilename !== overview.activeModel.filename ||
@@ -436,7 +594,8 @@ export class OfflineTranslateModelManager {
     setActive?: boolean;
     onProgress?: (event: ModelDownloadProgressEvent) => void;
   }): Promise<DownloadModelResult> {
-    const targetEntry = params.entry ?? DEFAULT_NLLB_TRANSLATE_MODEL;
+    const initialOverview = await this.getOverview();
+    const targetEntry = params.entry ?? initialOverview.defaultModel;
     if (!isSafeModelFilename(targetEntry.filename)) {
       throw new Error(`Unsafe model filename: ${targetEntry.filename}`);
     }

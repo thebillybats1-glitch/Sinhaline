@@ -4,13 +4,19 @@ import { describe, expect, it, vi } from "vitest";
 import {
   CapacitorOfflineModelTranslator,
   containsSinhalaScript,
+  DEFAULT_GGUF_TRANSLATE_MODEL,
+  DEFAULT_LITERT_LM_TRANSLATE_MODEL,
+  DEFAULT_NLLB_ONNX_TRANSLATE_MODEL,
   DEFAULT_NLLB_TRANSLATE_MODEL,
   extractGlossaryHints,
+  isComingSoonTranslateRuntime,
   LlmError,
   matchEnglishPhrase,
   matchSinhalaPhrase,
+  migrateLegacyTranslateManifest,
   OfflineTranslateModelManager,
   OfflineTranslationPipeline,
+  resolveDefaultTranslateModel,
   translateAndSuggestWithFallback,
   transliterateSinhalaToSinglish,
   type LlmClient,
@@ -378,6 +384,71 @@ describe("CapacitorOfflineModelTranslator web fallback", () => {
     const { plugin } = createMockTranslatePlugin({ nativeBackendReady: false });
     const translator = new CapacitorOfflineModelTranslator(plugin);
     expect(await translator.isReady()).toBe(false);
+  });
+
+  it("reports activeRuntimeSupported === false when active model runtime is not in supportedRuntimes", async () => {
+    const { plugin } = createMockTranslatePlugin({
+      nativeBackendReady: true,
+      supportedRuntimes: ["litert-lm"]
+    });
+    const translator = new CapacitorOfflineModelTranslator(plugin);
+    const overview = await translator.getOverview();
+    expect(overview.activeModel?.runtime).toBe("nllb-ct2");
+    expect(overview.activeModelInstalled).toBe(true);
+    expect(overview.activeRuntimeSupported).toBe(false);
+    expect(await translator.isReady()).toBe(false);
+  });
+
+  it("resolves default Layer 2 model dynamically from supportedRuntimes without hardcoding litert-lm", () => {
+    expect(resolveDefaultTranslateModel([]).id).toBe(DEFAULT_NLLB_ONNX_TRANSLATE_MODEL.id);
+    expect(resolveDefaultTranslateModel(["nllb-onnx", "litert-lm"]).id).toBe(
+      DEFAULT_NLLB_ONNX_TRANSLATE_MODEL.id
+    );
+    expect(resolveDefaultTranslateModel(["nllb-ct2", "litert-lm"]).id).toBe(
+      DEFAULT_NLLB_TRANSLATE_MODEL.id
+    );
+    expect(resolveDefaultTranslateModel(["gguf-llm", "litert-lm"]).id).toBe(
+      DEFAULT_GGUF_TRANSLATE_MODEL.id
+    );
+    expect(resolveDefaultTranslateModel(["litert-lm"]).id).toBe(
+      DEFAULT_LITERT_LM_TRANSLATE_MODEL.id
+    );
+    expect(isComingSoonTranslateRuntime("nllb-onnx", ["litert-lm"])).toBe(true);
+    expect(isComingSoonTranslateRuntime("nllb-onnx", ["nllb-onnx", "litert-lm"])).toBe(false);
+    expect(isComingSoonTranslateRuntime("litert-lm", ["litert-lm"])).toBe(false);
+  });
+
+  it("migrates legacy uninstalled nllb-ct2 manifest entries to nllb-onnx when nllb-ct2 is unavailable", async () => {
+    const legacyManifest = upsertManifestModel(
+      createDefaultManifest(),
+      DEFAULT_NLLB_TRANSLATE_MODEL,
+      { setActive: true }
+    );
+
+    const direct = migrateLegacyTranslateManifest(legacyManifest, {
+      supportedRuntimes: ["litert-lm"],
+      installedFiles: []
+    });
+    expect(direct.migrated).toBe(true);
+    expect(direct.manifest.activeTranslateModelId).toBe(DEFAULT_NLLB_ONNX_TRANSLATE_MODEL.id);
+    expect(direct.manifest.models.some((m) => m.runtime === "nllb-ct2")).toBe(false);
+    expect(direct.manifest.models.some((m) => m.runtime === "nllb-onnx")).toBe(true);
+
+    const { plugin } = createMockTranslatePlugin({
+      supportedRuntimes: ["litert-lm"],
+      installedFiles: []
+    });
+    const translator = new CapacitorOfflineModelTranslator(plugin);
+    const overview = await translator.getOverview();
+    expect(overview.activeModel?.id).toBe(DEFAULT_NLLB_ONNX_TRANSLATE_MODEL.id);
+    expect(overview.activeModel?.runtime).toBe("nllb-onnx");
+    expect(plugin.saveManifest).toHaveBeenCalledTimes(1);
+
+    const nllbBackendPath = path.resolve(
+      "android/app/src/main/java/lk/sinhaline/app/translate/NllbOnnxTranslateBackend.kt"
+    );
+    expect(fs.existsSync(nllbBackendPath)).toBe(true);
+    expect(fs.readFileSync(nllbBackendPath, "utf8")).toContain("override fun isLinked(): Boolean = false");
   });
 
   it("deduplicates concurrent ensureLoaded() calls and supports loadActiveModel()", async () => {

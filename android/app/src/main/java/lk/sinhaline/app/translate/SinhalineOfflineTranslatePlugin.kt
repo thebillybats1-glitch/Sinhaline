@@ -5,6 +5,7 @@ import android.content.ComponentCallbacks2
 import android.content.Intent
 import android.net.Uri
 import android.provider.OpenableColumns
+import android.util.Log
 import androidx.activity.result.ActivityResult
 import com.getcapacitor.JSArray
 import com.getcapacitor.JSObject
@@ -94,8 +95,10 @@ class SinhalineOfflineTranslatePlugin : Plugin() {
             val backend = LiteRtLmTranslateBackend(context)
             liteRtBackend = backend
             registerBackend(backend)
-        } catch (_: Exception) {
-            // Keep plugin usable even if context is unavailable during early initialization
+            registerBackend(NllbOnnxTranslateBackend())
+            Log.i(TAG, "Registered translate backends: ${backends.keys}")
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to initialize translation backends during load(): ${e.message}", e)
         }
     }
 
@@ -319,6 +322,12 @@ class SinhalineOfflineTranslatePlugin : Plugin() {
                 }
 
                 emitDownloadProgress(filename, downloaded, totalBytes)
+                val validation = LiteRtLmTranslateBackend.validateTranslationModelFile(partFile, filename)
+                if (!validation.valid) {
+                    partFile.delete()
+                    call.reject(validation.errorMessage ?: "Invalid translation model file: $filename")
+                    return@execute
+                }
                 val sha256 = computeSha256(partFile)
                 if (!expectedSha256.isNullOrEmpty() && sha256 != expectedSha256) {
                     partFile.delete()
@@ -398,6 +407,13 @@ class SinhalineOfflineTranslatePlugin : Plugin() {
                     }
                 }
 
+                val validation = LiteRtLmTranslateBackend.validateTranslationModelFile(partFile, finalFilename)
+                if (!validation.valid) {
+                    partFile.delete()
+                    call.reject(validation.errorMessage ?: "Invalid translation model file: $finalFilename")
+                    return@execute
+                }
+
                 val sha256 = digest.digest().joinToString("") { "%02x".format(it) }
                 unloadIfFilenameLoaded(finalFilename)
                 if (targetFile.exists()) targetFile.delete()
@@ -448,7 +464,7 @@ class SinhalineOfflineTranslatePlugin : Plugin() {
     fun loadModel(call: PluginCall) {
         val filename = call.getString("filename")?.trim()
         val modelId = call.getString("modelId")?.trim()
-        val runtime = call.getString("runtime")?.trim() ?: "nllb-ct2"
+        val requestedRuntime = call.getString("runtime")?.trim()
 
         if (!isSafeFilename(filename)) {
             call.reject("A valid translation model filename is required.")
@@ -457,6 +473,13 @@ class SinhalineOfflineTranslatePlugin : Plugin() {
 
         inferenceExecutor.execute {
             OfflineModelCoordinator.withTranslateExclusive {
+                val runtime = requestedRuntime
+                    ?: inferRuntimeFromFilename(filename!!)
+                    ?: backends.keys.sorted().firstOrNull()
+                if (runtime == null) {
+                    call.reject("No native translation runtime is linked in this APK build.")
+                    return@withTranslateExclusive
+                }
                 val backend = backends[runtime]
                 if (backend == null) {
                     call.reject("Native runtime '$runtime' is not linked in this APK build.")
@@ -687,6 +710,17 @@ class SinhalineOfflineTranslatePlugin : Plugin() {
         }
     }
 
+    private fun inferRuntimeFromFilename(filename: String): String? {
+        val lower = filename.lowercase(Locale.US)
+        return when {
+            lower.endsWith(".litertlm") -> LiteRtLmTranslateBackend.RUNTIME_ID
+            lower.endsWith(".onnx") -> NllbOnnxTranslateBackend.RUNTIME_ID
+            lower.endsWith(".gguf") -> "gguf-llm"
+            lower.endsWith(".ct2") -> "nllb-ct2"
+            else -> null
+        }
+    }
+
     private fun unloadIfFilenameLoaded(filename: String) {
         if (loadedFilename == filename) {
             inferenceExecutor.submit {
@@ -780,6 +814,7 @@ class SinhalineOfflineTranslatePlugin : Plugin() {
     }
 
     companion object {
+        private const val TAG = "SinhalineOfflineTranslate"
         private const val MODELS_SUBDIR = "models"
         private const val MANIFEST_FILENAME = "manifest.json"
         private val SAFE_FILENAME_REGEX = Regex("^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$")

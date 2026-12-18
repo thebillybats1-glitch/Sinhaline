@@ -2,8 +2,11 @@ package lk.sinhaline.app.translate
 
 import android.content.ComponentCallbacks2
 import android.content.Context
+import android.util.Log
 import java.io.File
+import java.io.FileInputStream
 import java.lang.reflect.Method
+import java.util.Locale
 
 /**
  * Native translation backend wired for Google LiteRT-LM (`runtimeId = "litert-lm"`)
@@ -55,6 +58,7 @@ class LiteRtLmTranslateBackend(
 
         return synchronized(lock) {
             if (!isLinked()) {
+                Log.w(TAG, "LiteRT-LM SDK classes not linked in this APK; cannot load $trimmedPath")
                 return@synchronized false
             }
             if (loadedModelPath == trimmedPath && engineInstance != null) {
@@ -67,6 +71,7 @@ class LiteRtLmTranslateBackend(
             loadedModelPath = trimmedPath
             activeBackendName = BACKEND_CPU_NAME
             thinkingEnabled = DEFAULT_ENABLE_THINKING
+            Log.i(TAG, "Loaded LiteRT-LM model from $trimmedPath (backend=$activeBackendName, enable_thinking=$thinkingEnabled)")
             true
         }
     }
@@ -326,7 +331,8 @@ class LiteRtLmTranslateBackend(
             } else {
                 Pair(engine, null)
             }
-        } catch (_: Throwable) {
+        } catch (t: Throwable) {
+            Log.e(TAG, "Failed to initialize LiteRT-LM engine/conversation for $modelPath: ${t.message}", t)
             null
         }
     }
@@ -442,6 +448,7 @@ class LiteRtLmTranslateBackend(
     }
 
     companion object {
+        private const val TAG = "LiteRtLmBackend"
         const val RUNTIME_ID = "litert-lm"
         const val DEFAULT_MODEL_ID = "gemma-4-e2b-it-litertlm"
         const val DEFAULT_MODEL_FILENAME = "gemma-4-E2B-it.litertlm"
@@ -452,5 +459,85 @@ class LiteRtLmTranslateBackend(
         private const val SYSTEM_INSTRUCTION =
             "You are Sinhaline, an offline Colombo Sinhala/Singlish <-> English interpreter. " +
                 "Preserve natural Sri Lankan slang meaning and speaker intent. Respond concisely with no thinking steps."
+
+        data class ModelValidationResult(
+            val valid: Boolean,
+            val errorMessage: String? = null
+        )
+
+        /**
+         * Validates a candidate Layer 2 translation model file before saving it to `filesDir/models/`.
+         * Rejects HTML error pages, tiny/corrupt files, and raw PyTorch pickle checkpoints.
+         */
+        fun validateTranslationModelFile(file: File, filename: String): ModelValidationResult {
+            if (!file.exists() || !file.isFile) {
+                return ModelValidationResult(false, "Translation model file does not exist.")
+            }
+            val size = file.length()
+            if (size < 1024L * 1024L) {
+                return ModelValidationResult(
+                    false,
+                    "File '$filename' is too small (${size} bytes) to be a valid offline translation model."
+                )
+            }
+            val header = ByteArray(16)
+            val bytesRead = try {
+                FileInputStream(file).use { it.read(header) }
+            } catch (e: Exception) {
+                return ModelValidationResult(false, "Could not read header of '$filename': ${e.message}")
+            }
+            if (bytesRead < 4) {
+                return ModelValidationResult(false, "File '$filename' is truncated or empty.")
+            }
+
+            val asciiHead = String(header, 0, bytesRead, Charsets.ISO_8859_1).trimStart()
+            if (asciiHead.startsWith("<!DOCTYPE", ignoreCase = true) ||
+                asciiHead.startsWith("<html", ignoreCase = true) ||
+                asciiHead.startsWith("{\"error", ignoreCase = true)
+            ) {
+                return ModelValidationResult(
+                    false,
+                    "Downloaded file '$filename' is an HTML/JSON error page, not a model binary. Verify the direct download URL or Hugging Face access."
+                )
+            }
+
+            // Legacy Python pickle header (0x80 0x02..0x05)
+            val b0 = header[0].toInt() and 0xFF
+            val b1 = header[1].toInt() and 0xFF
+            if (b0 == 0x80 && b1 in 0x02..0x05) {
+                return ModelValidationResult(
+                    false,
+                    "Rejected '$filename': raw PyTorch pickle checkpoints cannot run on-device. Import a .litertlm model (e.g., gemma-4-E2B-it.litertlm)."
+                )
+            }
+
+            val lower = filename.lowercase(Locale.US)
+            if (lower.endsWith(".gguf")) {
+                val isGguf = header[0] == 'G'.code.toByte() &&
+                    header[1] == 'G'.code.toByte() &&
+                    header[2] == 'U'.code.toByte() &&
+                    header[3] == 'F'.code.toByte()
+                if (!isGguf) {
+                    return ModelValidationResult(
+                        false,
+                        "Rejected '$filename': file does not start with a valid GGUF header."
+                    )
+                }
+            }
+
+            if (lower.endsWith(".litertlm")) {
+                val isZip = b0 == 0x50 && b1 == 0x4B && (header[2].toInt() and 0xFF) == 0x03 && (header[3].toInt() and 0xFF) == 0x04
+                val isLiteRtMagic = asciiHead.startsWith("LITERTLM", ignoreCase = true) ||
+                    asciiHead.startsWith("TFL3", ignoreCase = true)
+                if (!isZip && !isLiteRtMagic) {
+                    return ModelValidationResult(
+                        false,
+                        "Rejected '$filename': file does not have a valid LiteRT-LM (.litertlm) binary header."
+                    )
+                }
+            }
+
+            return ModelValidationResult(true)
+        }
     }
 }

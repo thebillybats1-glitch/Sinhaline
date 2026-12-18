@@ -4,13 +4,25 @@ export interface InstalledModelFile {
   filename: string;
   sizeBytes: number;
   lastModifiedMs?: number;
+  /** False when native magic-byte / header validation fails (e.g. raw PyTorch checkpoint) */
+  valid?: boolean;
+  /** Human-readable reason when `valid === false` */
+  invalidReason?: string;
 }
 
 export interface OfflineSttStatusResult {
   /** True only when running inside the Capacitor Android app with the native plugin registered */
   supported: boolean;
-  /** True when the native C++ `whisper.cpp` shared library is compiled and linked */
+  /** True when at least one native STT backend (`whisper.cpp` or `sherpa-onnx`) is linked */
   nativeBackendReady: boolean;
+  /** True when `libsinhaline_whisper.so` (`whisper.cpp`) is compiled and linked */
+  whisperCppReady?: boolean;
+  /** True when `sherpa-onnx` AAR is linked */
+  sherpaOnnxReady?: boolean;
+  /** Supported STT runtime IDs linked in this APK (e.g. `["whisper-ggml"]`, `["sherpa-onnx"]`) */
+  supportedRuntimes?: string[];
+  /** Active/preferred native STT backend label */
+  sttBackend?: string;
   /** Absolute path to Android `filesDir/models` */
   modelsDir: string;
   /** Raw JSON string read from `filesDir/models/manifest.json` (empty if not created yet) */
