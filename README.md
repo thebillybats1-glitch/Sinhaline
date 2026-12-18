@@ -10,6 +10,11 @@ Mobile-first Sinhala ↔ English live conversation translator (Capacitor Android
 - **Online + On-Device Offline:** Routes to hosted SinhaSpeech / Gemini when online, with on-device `whisper.cpp` / ONNX STT and offline phrasebook + NLLB/GGUF/LiteRT-LM translation on Android.
 - **Dark-Default Layered UI:** Calm dark and light themes (switchable in Settings), 48px touch targets, and Android safe-area support.
 
+## Project Phases
+
+- **Phase 1 — Core Platform & Hybrid Pipeline:** Speech benchmark CLI, React + Tailwind PWA, serverless API with swappable STT/LLM providers (hosted SinhaSpeech Whisper on Modal + Gemini fallback), hands-free Silero ONNX VAD Live Listen, Capacitor Android shell, and hybrid online/offline STT + two-layer offline translation architecture.
+- **Phase 2 — Resilience, Offline Native Hardening & UI/UX Redesign:** Request cancellation, one-tap turn retry, storage quota pruning, installed-model switching, searchable offline phrasebook with FTS5 Colombo slang memory, native Android Sinhala TTS & resumable model downloads, full mobile-first dark/light UI/UX redesign (single primary mic, chat bubbles, scenario cards, full-screen show mode), and verified Android debug APK builds.
+
 ## Quick Start
 
 ```bash
