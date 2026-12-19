@@ -130,9 +130,68 @@ def transcribe_model(
     return hyps, stats
 
 
+def transcribe_sherpa_onnx(
+    pack_dir: Path,
+    samples: list[dict[str, object]],
+    label: str = "sinhaspeech-sherpa-int8",
+    num_threads: int = 4,
+) -> tuple[list[str], dict[str, float]]:
+    import sherpa_onnx
+
+    enc = next(p for p in pack_dir.glob("*encoder*.onnx"))
+    dec = next(p for p in pack_dir.glob("*decoder*.onnx"))
+    tok = next(p for p in pack_dir.glob("*tokens.txt"))
+
+    print(f"\n[{label}] Loading sherpa-onnx Whisper INT8 from {pack_dir} ...")
+    t_load0 = time.perf_counter()
+    recognizer = sherpa_onnx.OfflineRecognizer.from_whisper(
+        encoder=str(enc),
+        decoder=str(dec),
+        tokens=str(tok),
+        language="si",
+        task="transcribe",
+        num_threads=num_threads,
+        provider="cpu",
+    )
+    load_s = time.perf_counter() - t_load0
+    print(f"[{label}] Loaded in {load_s:.2f}s")
+
+    hyps: list[str] = []
+    latencies_ms: list[float] = []
+    total_audio_s = 0.0
+
+    for idx, sample in enumerate(samples, start=1):
+        wav = np.asarray(sample["audio"], dtype=np.float32)
+        total_audio_s += float(sample["duration"])
+        stream = recognizer.create_stream()
+        # Sinhala byte-BPE needs ~2-3 tokens/char (far above sherpa-onnx's default 6 tok/s)
+        stream.set_option("max_tokens_per_second", "40")
+        t0 = time.perf_counter()
+        stream.accept_waveform(16000, wav)
+        recognizer.decode_stream(stream)
+        dt_ms = (time.perf_counter() - t0) * 1000.0
+        latencies_ms.append(dt_ms)
+        text = stream.result.text.strip()
+        hyps.append(text)
+        if idx <= 5 or idx % 5 == 0:
+            print(f"  [{label}] {idx}/{len(samples)} ({dt_ms:.0f} ms) ref={sample['reference']!r} | hyp={text!r}")
+
+    total_infer_s = sum(latencies_ms) / 1000.0
+    stats = {
+        "load_s": round(load_s, 2),
+        "mean_ms": round(statistics.mean(latencies_ms), 1),
+        "median_ms": round(statistics.median(latencies_ms), 1),
+        "p95_ms": round(float(np.percentile(latencies_ms, 95)), 1),
+        "total_audio_s": round(total_audio_s, 2),
+        "rtf": round(total_infer_s / total_audio_s, 3) if total_audio_s else 0.0,
+    }
+    return hyps, stats
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Run Phase D real Sinhala STT WER/CER benchmark.")
     parser.add_argument("--num-samples", type=int, default=25)
+    parser.add_argument("--sherpa-dir", type=Path, default=None, help="Optional exported sherpa-onnx Whisper INT8 pack dir to evaluate.")
     parser.add_argument("--csv-out", type=Path, default=Path("tools/eval/phase_d_stt_25.csv"))
     parser.add_argument("--json-out", type=Path, default=Path("tools/eval/baselines/phase_d_stt_wer.json"))
     parser.add_argument("--md-out", type=Path, default=Path("tools/eval/baselines/phase_d_stt_wer.md"))
@@ -141,6 +200,34 @@ def main() -> int:
     samples = load_samples(args.num_samples)
     total_dur = sum(float(s["duration"]) for s in samples)
     print(f"Loaded {len(samples)} diverse-speaker Sinhala utterances ({total_dur:.1f}s total audio).")
+
+    if args.sherpa_dir is not None:
+        sh_hyps, sh_stats = transcribe_sherpa_onnx(args.sherpa_dir, samples)
+        sh_rows = [
+            {
+                "audio_file": str(s["file_id"]),
+                "reference": str(s["reference"]),
+                "sinhaspeech_sherpa_int8_hyp": h,
+            }
+            for s, h in zip(samples, sh_hyps)
+        ]
+        sh_score = scorer.score_column(sh_rows, "sinhaspeech_sherpa_int8_hyp")
+        sh_score["latency"] = sh_stats
+        out_json = Path("tools/eval/baselines/phase_d_sherpa_int8.json")
+        out_json.parent.mkdir(parents=True, exist_ok=True)
+        out_json.write_text(json.dumps(sh_score, ensure_ascii=False, indent=2), encoding="utf-8")
+        print("\n=== SHERPA-ONNX INT8 SUMMARY ===")
+        print(
+            f"sinhaspeech-small-int8 (sherpa-onnx): WER={sh_score['wer_pct']:.2f}%  "
+            f"CER={sh_score['cer_pct']:.2f}%  word_edits={sh_score['word_edits']}/{sh_score['ref_words']}  "
+            f"char_edits={sh_score['char_edits']}/{sh_score['ref_chars']}"
+        )
+        print(
+            f"Latency: mean={sh_stats['mean_ms']:.1f}ms  median={sh_stats['median_ms']:.1f}ms  "
+            f"p95={sh_stats['p95_ms']:.1f}ms  RTF={sh_stats['rtf']:.3f}x  load={sh_stats['load_s']:.2f}s"
+        )
+        print(f"Saved: {out_json}")
+        return 0
 
     base_hyps, base_stats = transcribe_model("openai/whisper-base", samples, "whisper-base")
     sinha_hyps, sinha_stats = transcribe_model(

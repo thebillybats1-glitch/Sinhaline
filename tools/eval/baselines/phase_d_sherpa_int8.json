@@ -1,0 +1,222 @@
+{
+  "system": "sinhaspeech_sherpa_int8_hyp",
+  "utterances": 25,
+  "wer": 0.2547,
+  "wer_pct": 25.47,
+  "cer": 0.0334,
+  "cer_pct": 3.34,
+  "word_edits": 27,
+  "ref_words": 106,
+  "char_edits": 20,
+  "ref_chars": 598,
+  "per_utterance": [
+    {
+      "index": 1,
+      "audio_file": "3bb010bb4e",
+      "wer": 0.0,
+      "cer": 0.0,
+      "reference": "ව්‍යාපාර කටයුතුවලින් විශේෂ වාසි ගෙන දෙයි.",
+      "hypothesis": "ව්‍යාපාර කටයුතුවලින් විශේෂ වාසි ගෙන දෙයි."
+    },
+    {
+      "index": 2,
+      "audio_file": "5f804414b4",
+      "wer": 1.0,
+      "cer": 0.0741,
+      "reference": "අනතුරුව කළ ප්‍රශ්න කිරීමේදී",
+      "hypothesis": "අනතුරු ව කළ ප්‍රශ්න කිරීමේ දී"
+    },
+    {
+      "index": 3,
+      "audio_file": "1027cdf4c8",
+      "wer": 0.4,
+      "cer": 0.0417,
+      "reference": "ඒත් සමහර අළුත් සින්දු වල",
+      "hypothesis": "ඒත් සමහර අළුත් සින්දුවල"
+    },
+    {
+      "index": 4,
+      "audio_file": "9d3b067e72",
+      "wer": 0.0,
+      "cer": 0.0,
+      "reference": "සිත නිවන ලෝකයෙහි",
+      "hypothesis": "සිත නිවන ලෝකයෙහි"
+    },
+    {
+      "index": 5,
+      "audio_file": "8ee115dc30",
+      "wer": 0.0,
+      "cer": 0.0,
+      "reference": "මේ පිටු අතර පවතී",
+      "hypothesis": "මේ පිටු අතර පවතී."
+    },
+    {
+      "index": 6,
+      "audio_file": "45f0c4b97c",
+      "wer": 1.0,
+      "cer": 0.1579,
+      "reference": "ඔලුවට අරන් වෙන්නැති",
+      "hypothesis": "ඔළුවට අරන් වෙන්න ඇති."
+    },
+    {
+      "index": 7,
+      "audio_file": "e8fa93134b",
+      "wer": 0.0,
+      "cer": 0.0,
+      "reference": "ගිහින් තේරුමක් නෑ.",
+      "hypothesis": "ගිහින් තේරුමක් නෑ"
+    },
+    {
+      "index": 8,
+      "audio_file": "d4ec463924",
+      "wer": 0.25,
+      "cer": 0.0526,
+      "reference": "මම පොඩි එකාට තිබ්බා.",
+      "hypothesis": "මං පොඩි එකාට තිබ්බා"
+    },
+    {
+      "index": 9,
+      "audio_file": "0bbfaeb35c",
+      "wer": 0.0,
+      "cer": 0.0,
+      "reference": "එය විවෘත යමක්,",
+      "hypothesis": "එය විවෘත යමක්,"
+    },
+    {
+      "index": 10,
+      "audio_file": "112244582c",
+      "wer": 0.5,
+      "cer": 0.04,
+      "reference": "අපේ හිතේ ඕනෑම ස්වරූපයකින්",
+      "hypothesis": "අපේ හිතේ ඕනෑ ම ස්වරූපයකින්"
+    },
+    {
+      "index": 11,
+      "audio_file": "e663443988",
+      "wer": 0.0,
+      "cer": 0.0,
+      "reference": "එල්ලූම් ගහ ඕනේ",
+      "hypothesis": "එල්ලූම් ගහ ඕනේ"
+    },
+    {
+      "index": 12,
+      "audio_file": "4d0c20d302",
+      "wer": 0.3333,
+      "cer": 0.0833,
+      "reference": "ඔය අතරෙ තමයි",
+      "hypothesis": "ඔය අතරේ තමයි"
+    },
+    {
+      "index": 13,
+      "audio_file": "58cf4d7836",
+      "wer": 0.4286,
+      "cer": 0.0455,
+      "reference": "මිහින්තලය, සෑගිරිය යන නම් වලින් හඳුන්වනු ලැබේ.",
+      "hypothesis": "මිහින්තලයේ සෑගිරිය යන නම්වලින් හඳුන්වනු ලැබේ."
+    },
+    {
+      "index": 14,
+      "audio_file": "d7033ae466",
+      "wer": 0.0,
+      "cer": 0.0,
+      "reference": "එවිට ආයුෂ්මත් ආනන්දයන් වහන්සේට",
+      "hypothesis": "එවිට ආයුෂ්මත් ආනන්දයන් වහන්සේට"
+    },
+    {
+      "index": 15,
+      "audio_file": "e8d6a74b3b",
+      "wer": 0.5,
+      "cer": 0.0417,
+      "reference": "හැමෝටම එක ජම්පරේ අන්දන්න",
+      "hypothesis": "හැමෝට ම එක ජම්පරේ අන්දන්න"
+    },
+    {
+      "index": 16,
+      "audio_file": "606682299e",
+      "wer": 0.1667,
+      "cer": 0.027,
+      "reference": "මෙයින් වඩාත් පැහැදිළි වන කරුණක් වන්නේ",
+      "hypothesis": "මෙයින් වඩාත් පැහැදිලි වන කරුණක් වන්නේ"
+    },
+    {
+      "index": 17,
+      "audio_file": "7e671a4525",
+      "wer": 0.0,
+      "cer": 0.0,
+      "reference": "එදින සවස සිට",
+      "hypothesis": "එදින සවස සිට"
+    },
+    {
+      "index": 18,
+      "audio_file": "532af7f433",
+      "wer": 0.5,
+      "cer": 0.037,
+      "reference": "එපමණකින්ම සිත සංසුන් කරගන්ට",
+      "hypothesis": "එපමණකින් ම සිත සංසුන් කරගන්ට"
+    },
+    {
+      "index": 19,
+      "audio_file": "86e8ac514c",
+      "wer": 0.0,
+      "cer": 0.0,
+      "reference": "උණු වතුර කෝප්පයකට අබ කුඩු දමා",
+      "hypothesis": "උණු වතුර කෝප්පයකට අබ කුඩු දමා"
+    },
+    {
+      "index": 20,
+      "audio_file": "cc7f5d8a93",
+      "wer": 0.3333,
+      "cer": 0.0435,
+      "reference": "සූක්ෂ්ම ලාම්පු විශේෂයක්",
+      "hypothesis": "සූක්ෂම ලාම්පු විශේෂයක්"
+    },
+    {
+      "index": 21,
+      "audio_file": "abdb9e5a80",
+      "wer": 0.1429,
+      "cer": 0.0278,
+      "reference": "එකල රජයේ භූක්තියට පමණක් සීමා වී තිබූ",
+      "hypothesis": "එකල රජයේ භුක්තියට පමණක් සීමා වී තිබූ"
+    },
+    {
+      "index": 22,
+      "audio_file": "c206a80cf7",
+      "wer": 0.3333,
+      "cer": 0.0513,
+      "reference": "අපිදු අප්‍රමාදිව කුසල් දහම්හි නිරත වෙමු.",
+      "hypothesis": "අපිදු අප්‍රමාදී ව කුසල් දහම්හි නිරත වෙමු."
+    },
+    {
+      "index": 23,
+      "audio_file": "ccaa9834a6",
+      "wer": 0.0,
+      "cer": 0.0,
+      "reference": "එම සෙල් ලිපිවල",
+      "hypothesis": "එම සෙල් ලිපිවල"
+    },
+    {
+      "index": 24,
+      "audio_file": "9827a6d268",
+      "wer": 0.5,
+      "cer": 0.1176,
+      "reference": "මේ මෑතක් වන තුරුම",
+      "hypothesis": "මේ මෑතක් වනතුරු ම"
+    },
+    {
+      "index": 25,
+      "audio_file": "6a9e29b574",
+      "wer": 0.0,
+      "cer": 0.0,
+      "reference": "බුද්ධ දේශනාවේ සඳහන් වනවා.",
+      "hypothesis": "බුද්ධ දේශනාවේ සඳහන් වනවා."
+    }
+  ],
+  "latency": {
+    "load_s": 1.42,
+    "mean_ms": 2605.0,
+    "median_ms": 2481.8,
+    "p95_ms": 4558.1,
+    "total_audio_s": 98.2,
+    "rtf": 0.663
+  }
+}

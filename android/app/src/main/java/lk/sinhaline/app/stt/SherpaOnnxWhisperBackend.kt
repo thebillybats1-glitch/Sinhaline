@@ -54,10 +54,19 @@ class SherpaOnnxWhisperBackend {
                 candidates.add(target.parentFile!!)
             }
         }
-        // Auto-discover conventional Whisper ONNX directories under modelsDir
+        // Auto-discover conventional Whisper ONNX directories under modelsDir (prefer SinhaSpeech)
         modelsDir.listFiles()
-            ?.filter { it.isDirectory && (it.name.contains("whisper", ignoreCase = true) || it.name.contains("stt", ignoreCase = true)) }
-            ?.sortedBy { it.name }
+            ?.filter {
+                it.isDirectory && (
+                    it.name.contains("sinhaspeech", ignoreCase = true) ||
+                        it.name.contains("whisper", ignoreCase = true) ||
+                        it.name.contains("stt", ignoreCase = true)
+                    )
+            }
+            ?.sortedWith(
+                compareByDescending<File> { it.name.contains("sinhaspeech", ignoreCase = true) }
+                    .thenBy { it.name }
+            )
             ?.forEach { candidates.add(it) }
         candidates.add(modelsDir)
 
@@ -150,6 +159,14 @@ class SherpaOnnxWhisperBackend {
                 ?: throw IllegalStateException("sherpa-onnx createStream() returned null.")
             try {
                 val streamClass = stream.javaClass
+                // Sinhala UTF-8 byte-BPE averages ~2-3 tokens/char (~20-35 tok/s),
+                // far above sherpa-onnx's default max_tokens_per_second=6 which truncates output.
+                try {
+                    val setOption = streamClass.getMethod("setOption", String::class.java, String::class.java)
+                    setOption.invoke(stream, "max_tokens_per_second", MAX_TOKENS_PER_SECOND)
+                } catch (_: Throwable) {
+                    // Older sherpa-onnx AAR without per-stream setOption; continue with default.
+                }
                 val acceptWaveform = streamClass.getMethod(
                     "acceptWaveform",
                     FloatArray::class.java,
@@ -172,6 +189,10 @@ class SherpaOnnxWhisperBackend {
                 }
             }
         }
+    }
+
+    companion object {
+        private const val MAX_TOKENS_PER_SECOND = "40"
     }
 
     private fun createRecognizer(
