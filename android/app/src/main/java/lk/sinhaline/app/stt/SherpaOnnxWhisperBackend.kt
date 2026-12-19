@@ -160,10 +160,11 @@ class SherpaOnnxWhisperBackend {
             try {
                 val streamClass = stream.javaClass
                 // Sinhala UTF-8 byte-BPE averages ~2-3 tokens/char (~20-35 tok/s),
-                // far above sherpa-onnx's default max_tokens_per_second=6 which truncates output.
+                // far above sherpa-onnx's defaults (max_tokens_per_second=6, max_context_tokens=224).
                 try {
                     val setOption = streamClass.getMethod("setOption", String::class.java, String::class.java)
                     setOption.invoke(stream, "max_tokens_per_second", MAX_TOKENS_PER_SECOND)
+                    setOption.invoke(stream, "max_context_tokens", MAX_CONTEXT_TOKENS)
                 } catch (_: Throwable) {
                     // Older sherpa-onnx AAR without per-stream setOption; continue with default.
                 }
@@ -180,7 +181,8 @@ class SherpaOnnxWhisperBackend {
                 val getResult = recClass.getMethod("getResult", streamClass)
                 val result = getResult.invoke(recognizer, stream) ?: return ""
                 val getText = result.javaClass.getMethod("getText")
-                return (getText.invoke(result) as? String)?.trim().orEmpty()
+                val raw = (getText.invoke(result) as? String)?.trim().orEmpty()
+                return lk.sinhaline.app.translate.NllbOnnxTranslateBackend.collapseSttRepetitions(raw)
             } finally {
                 try {
                     stream.javaClass.getMethod("release").invoke(stream)
@@ -193,6 +195,7 @@ class SherpaOnnxWhisperBackend {
 
     companion object {
         private const val MAX_TOKENS_PER_SECOND = "40"
+        private const val MAX_CONTEXT_TOKENS = "448"
     }
 
     private fun createRecognizer(

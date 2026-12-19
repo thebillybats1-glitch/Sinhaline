@@ -156,7 +156,7 @@ class NllbOnnxTranslateBackend : NativeTranslateBackend {
         register: String?,
         contextPrompt: String?
     ): String {
-        val cleanText = text.trim()
+        val cleanText = collapseSttRepetitions(text.trim())
         if (cleanText.isEmpty()) return ""
 
         val srcLangCode = normalizeNllbLang(sourceLang)
@@ -247,7 +247,7 @@ class NllbOnnxTranslateBackend : NativeTranslateBackend {
 
                             try {
                                 var logitsTensor = step0Result[0] as OnnxTensor
-                                var nextToken = argmaxLastPosition(logitsTensor)
+                                var nextToken = argmaxLastPosition(logitsTensor, generatedIds)
                                 generatedIds.add(nextToken)
 
                                 // Save static encoder KV and initial decoder KV from step 0
@@ -294,7 +294,7 @@ class NllbOnnxTranslateBackend : NativeTranslateBackend {
                                             currentResult = nextResult
 
                                             logitsTensor = nextResult[0] as OnnxTensor
-                                            nextToken = argmaxLastPosition(logitsTensor)
+                                            nextToken = argmaxLastPosition(logitsTensor, generatedIds)
                                             generatedIds.add(nextToken)
                                             if (nextToken == NllbTokenizerBridge.TOKEN_ID_EOS) {
                                                 break
@@ -334,16 +334,18 @@ class NllbOnnxTranslateBackend : NativeTranslateBackend {
         }
     }
 
-    private fun argmaxLastPosition(logitsTensor: OnnxTensor): Int {
+    private fun argmaxLastPosition(logitsTensor: OnnxTensor, generatedIds: List<Int>): Int {
         val shape = logitsTensor.info.shape // [1, seqLen, vocabSize]
         val seqLen = shape[1].toInt()
         val vocabSize = shape[2].toInt()
         val buffer = logitsTensor.floatBuffer
         val offset = (seqLen - 1) * vocabSize
+        val banned = computeBannedNextTokens(generatedIds)
 
-        var bestIdx = 0
+        var bestIdx = NllbTokenizerBridge.TOKEN_ID_EOS
         var bestVal = Float.NEGATIVE_INFINITY
         for (i in 0 until vocabSize) {
+            if (i != NllbTokenizerBridge.TOKEN_ID_EOS && i in banned) continue
             val v = buffer.get(offset + i)
             if (v > bestVal) {
                 bestVal = v
@@ -381,5 +383,95 @@ class NllbOnnxTranslateBackend : NativeTranslateBackend {
 
         private const val INTRA_OP_THREADS = 4
         private const val INTER_OP_THREADS = 1
+        private const val NO_REPEAT_NGRAM_SIZE = 4
+
+        /**
+         * Computes token IDs banned at the next greedy step to prevent NLLB
+         * autoregressive loops (e.g. "again, again, again..." or repeated clauses):
+         * - Blocks any token that would complete a repeated 4-gram.
+         * - Blocks a token `t` if the last 2 tokens are `[t, t]`.
+         * - Blocks a token `a` if the last 4 tokens are `[a, b, a, b]`.
+         * Never bans EOS so decoding can always terminate cleanly.
+         */
+        internal fun computeBannedNextTokens(generatedIds: List<Int>): Set<Int> {
+            val n = generatedIds.size
+            if (n < 2) return emptySet()
+            val banned = HashSet<Int>(8)
+
+            // 1. Block 3x consecutive identical token
+            if (generatedIds[n - 1] == generatedIds[n - 2]) {
+                banned.add(generatedIds[n - 1])
+            }
+            // 2. Block 3x consecutive 2-token cycle [a, b, a, b] -> ban a
+            if (n >= 4 &&
+                generatedIds[n - 4] == generatedIds[n - 2] &&
+                generatedIds[n - 3] == generatedIds[n - 1]
+            ) {
+                banned.add(generatedIds[n - 2])
+            }
+            // 3. Block any repeated 4-gram
+            val prefixLen = NO_REPEAT_NGRAM_SIZE - 1
+            if (n >= NO_REPEAT_NGRAM_SIZE) {
+                val tailStart = n - prefixLen
+                for (i in 0..(n - NO_REPEAT_NGRAM_SIZE)) {
+                    var match = true
+                    for (j in 0 until prefixLen) {
+                        if (generatedIds[i + j] != generatedIds[tailStart + j]) {
+                            match = false
+                            break
+                        }
+                    }
+                    if (match) {
+                        banned.add(generatedIds[i + prefixLen])
+                    }
+                }
+            }
+            banned.remove(NllbTokenizerBridge.TOKEN_ID_EOS)
+            return banned
+        }
+
+        /**
+         * Collapses 3+ consecutive repeated word n-grams (n = 1..4) produced by
+         * noisy Whisper STT loops while preserving natural 2x Sinhala reduplications
+         * (e.g. "ටික ටික", "හෙමින් හෙමින්").
+         */
+        internal fun collapseSttRepetitions(text: String): String {
+            val trimmed = text.trim()
+            if (trimmed.isEmpty()) return ""
+            var words = trimmed.split(Regex("\\s+"))
+            if (words.size < 3) return trimmed
+
+            for (ngram in 1..4) {
+                val out = ArrayList<String>(words.size)
+                var i = 0
+                while (i < words.size) {
+                    if (i + ngram * 3 <= words.size) {
+                        var repeats = 1
+                        while (i + (repeats + 1) * ngram <= words.size) {
+                            var same = true
+                            for (k in 0 until ngram) {
+                                if (words[i + k] != words[i + repeats * ngram + k]) {
+                                    same = false
+                                    break
+                                }
+                            }
+                            if (!same) break
+                            repeats++
+                        }
+                        if (repeats >= 3) {
+                            for (k in 0 until ngram) {
+                                out.add(words[i + k])
+                            }
+                            i += repeats * ngram
+                            continue
+                        }
+                    }
+                    out.add(words[i])
+                    i++
+                }
+                words = out
+            }
+            return words.joinToString(" ")
+        }
     }
 }
