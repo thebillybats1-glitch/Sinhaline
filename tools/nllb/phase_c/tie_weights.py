@@ -30,11 +30,13 @@ from pathlib import Path
 import numpy as np
 import onnx
 from onnx import TensorProto, helper, numpy_helper
+from onnx.external_data_helper import set_external_data
 
 
 EMB_INIT = "model.shared.weight_quantized_merged_0"
 LM_INIT = "onnx::MatMul_3416_quantized_merged_0"
 ENC_EMB_INIT = "embed_tokens.weight_quantized"
+SHARED_EMBED_FILENAME = "shared_embed.onnx_data"
 
 
 def rewrite_lm_head_subgraph(subgraph: onnx.GraphProto, branch_name: str) -> None:
@@ -122,6 +124,57 @@ def tie_decoder_lm_head(dec_path: Path, out_dec_path: Path) -> tuple[int, int]:
     return orig_bytes, new_bytes
 
 
+def share_encoder_decoder_embed(
+    enc_in_path: Path,
+    dec_tied_model: onnx.ModelProto,
+    out_dir: Path,
+    shared_filename: str = SHARED_EMBED_FILENAME,
+) -> dict[str, int]:
+    """
+    Writes the shared 250.20 MB UINT8 embedding table once to `<out_dir>/<shared_filename>`
+    and points both `encoder_model.onnx` and `decoder_model_merged_int8.onnx` at it via
+    ONNX external data.
+    """
+    out_dir.mkdir(parents=True, exist_ok=True)
+    enc_model = onnx.load(str(enc_in_path), load_external_data=False)
+
+    enc_emb_proto = next(i for i in enc_model.graph.initializer if i.name == ENC_EMB_INIT)
+    dec_emb_proto = next(i for i in dec_tied_model.graph.initializer if i.name == EMB_INIT)
+
+    enc_raw = enc_emb_proto.raw_data
+    dec_raw = dec_emb_proto.raw_data
+    if enc_raw != dec_raw:
+        raise ValueError(
+            f"Encoder {ENC_EMB_INIT} ({len(enc_raw)} B) and decoder {EMB_INIT} ({len(dec_raw)} B) "
+            "are NOT byte-for-byte identical!"
+        )
+
+    shared_path = out_dir / shared_filename
+    shared_path.write_bytes(dec_raw)
+    byte_len = len(dec_raw)
+
+    for proto in (enc_emb_proto, dec_emb_proto):
+        set_external_data(
+            proto,
+            location=shared_filename,
+            offset=0,
+            length=byte_len,
+        )
+        proto.ClearField("raw_data")
+        proto.data_location = TensorProto.EXTERNAL
+
+    out_enc = out_dir / "encoder_model.onnx"
+    out_dec = out_dir / "decoder_model_merged_int8.onnx"
+    onnx.save(enc_model, str(out_enc))
+    onnx.save(dec_tied_model, str(out_dec))
+
+    return {
+        "encoder_bytes": out_enc.stat().st_size,
+        "decoder_bytes": out_dec.stat().st_size,
+        "shared_embed_bytes": shared_path.stat().st_size,
+    }
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Tie NLLB-200 INT8 merged decoder lm_head to embed_tokens.")
     parser.add_argument(
@@ -134,7 +187,51 @@ def main() -> int:
         type=Path,
         default=Path("tools/nllb/out/phase_c/tied/decoder_model_merged_int8.onnx"),
     )
+    parser.add_argument(
+        "--encoder-in",
+        type=Path,
+        default=Path("tools/nllb/out/int8/encoder_model.onnx"),
+    )
+    parser.add_argument(
+        "--share-encoder-embed",
+        action="store_true",
+        help="Also deduplicate encoder embed_tokens into shared_embed.onnx_data.",
+    )
+    parser.add_argument(
+        "--shared-out-dir",
+        type=Path,
+        default=Path("tools/nllb/out/phase_c/tied_shared"),
+    )
     args = parser.parse_args()
+
+    if args.share_encoder_embed:
+        dec_orig = args.decoder_in.stat().st_size
+        enc_orig = args.encoder_in.stat().st_size
+        model = onnx.load(str(args.decoder_in), load_external_data=False)
+        verify_exact_transpose(model)
+        rewritten = 0
+        for node in model.graph.node:
+            for attr in node.attribute:
+                if attr.g and attr.name in ("then_branch", "else_branch"):
+                    rewrite_lm_head_subgraph(attr.g, attr.name)
+                    rewritten += 1
+        if rewritten != 2:
+            raise RuntimeError(f"Expected to rewrite 2 If branches, rewrote {rewritten}")
+        keep_inits = [i for i in model.graph.initializer if i.name != LM_INIT]
+        del model.graph.initializer[:]
+        model.graph.initializer.extend(keep_inits)
+
+        sizes = share_encoder_decoder_embed(args.encoder_in, model, args.shared_out_dir)
+        orig_total = enc_orig + dec_orig
+        new_total = sum(sizes.values())
+        mb = 1024 * 1024
+        print(f"Original total : {orig_total / mb:.2f} MB (enc {enc_orig / mb:.2f} + dec {dec_orig / mb:.2f})")
+        print(f"New total      : {new_total / mb:.2f} MB")
+        print(f"  encoder      : {sizes['encoder_bytes'] / mb:.2f} MB")
+        print(f"  decoder      : {sizes['decoder_bytes'] / mb:.2f} MB")
+        print(f"  shared_embed : {sizes['shared_embed_bytes'] / mb:.2f} MB ({SHARED_EMBED_FILENAME})")
+        print(f"Saved          : {(orig_total - new_total) / mb:.2f} MB ({(1 - new_total / orig_total) * 100:.1f}%)")
+        return 0
 
     orig_bytes, new_bytes = tie_decoder_lm_head(args.decoder_in, args.decoder_out)
     saved_mb = (orig_bytes - new_bytes) / (1024 * 1024)
