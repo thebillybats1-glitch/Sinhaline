@@ -48,7 +48,7 @@ Prebuilt debug APKs are placed in [`releases/`](releases/). Release builds targe
 | `com.google.ai.edge.litertlm:litertlm-android` | `0.20.1` *(optional / experimental)* |
 | `google/sentencepiece` (SentencePiece Lite amalgamated) | `v0.2.3` (`flatc v25.12.19`) |
 | `sherpa-onnx.aar` | Bundled in `android/app/libs/` *(live VAD/diarization + Whisper ONNX)* |
-| `whisper.cpp` | *Deferred pending Phase D SinhaSpeech WER comparison* |
+| `whisper.cpp` | *Validated — Phase D proved `SinhaSpeech-small` (3.01% CER) vs `whisper-base` (188.96% CER)* |
 | Android NDK | `28.0.13004108` |
 | CMake | `3.22.1` |
 
