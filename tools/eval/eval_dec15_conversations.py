@@ -83,6 +83,71 @@ def compute_rms_db(samples: np.ndarray) -> float:
     return round(20.0 * math.log10(rms), 1)
 
 
+def normalize_audio_agc(
+    samples: np.ndarray,
+    target_rms_db: float = -18.0,
+    max_gain_db: float = 16.0,
+    peak_limit: float = 0.95,
+) -> tuple[np.ndarray, float]:
+    """Lift quiet room recordings toward target_rms_db without clipping peaks."""
+    if len(samples) == 0:
+        return samples, 0.0
+    rms = float(np.sqrt(np.mean(np.square(samples, dtype=np.float64))))
+    if rms < 1e-5:
+        return samples, 0.0
+    cur_db = 20.0 * math.log10(rms)
+    gain_db = min(max(target_rms_db - cur_db, 0.0), max_gain_db)
+    if gain_db <= 0.25:
+        return samples, 0.0
+    gain = 10.0 ** (gain_db / 20.0)
+    peak = float(np.max(np.abs(samples)))
+    if peak > 1e-6 and peak * gain > peak_limit:
+        gain = peak_limit / peak
+        gain_db = 20.0 * math.log10(max(gain, 1.0))
+    if gain <= 1.01:
+        return samples, 0.0
+    boosted = np.clip(samples * gain, -peak_limit, peak_limit).astype(np.float32)
+    return boosted, round(gain_db, 1)
+
+
+def split_long_segment(
+    seg_samples: np.ndarray,
+    start_s: float,
+    max_speech_s: float,
+    overlap_s: float = 0.35,
+    sr: int = 16000,
+) -> list[tuple[float, np.ndarray]]:
+    """Hard-split any continuous-chatter segment > max_speech_s at lowest-energy 20ms frame."""
+    max_len = int(round(max_speech_s * sr))
+    if len(seg_samples) <= max_len:
+        return [(start_s, seg_samples)]
+
+    out: list[tuple[float, np.ndarray]] = []
+    ov_len = int(round(overlap_s * sr))
+    frame = int(round(0.02 * sr))  # 20 ms
+    pos = 0
+    total = len(seg_samples)
+
+    while pos < total:
+        rem = total - pos
+        if rem <= max_len:
+            out.append((start_s + pos / sr, seg_samples[pos:]))
+            break
+        # Search lowest-energy 20ms window between 65% and 100% of max_len
+        win_start = pos + int(max_len * 0.65)
+        win_end = pos + max_len
+        best_cut = win_end
+        best_energy = float("inf")
+        for c in range(win_start, win_end - frame + 1, frame):
+            e = float(np.mean(np.square(seg_samples[c : c + frame], dtype=np.float64)))
+            if e < best_energy:
+                best_energy = e
+                best_cut = c + frame // 2
+        out.append((start_s + pos / sr, seg_samples[pos:best_cut]))
+        pos = max(best_cut - ov_len, pos + frame)
+    return out
+
+
 def script_stats(text: str) -> dict[str, Any]:
     nfc = unicodedata.normalize("NFC", text or "")
     si = sum(1 for ch in nfc if "\u0D80" <= ch <= "\u0DFF")
@@ -261,10 +326,10 @@ def decode_m4a_to_wav16k(src_m4a: Path, dst_wav: Path, ffmpeg_exe: str) -> tuple
 def segment_with_silero_vad(
     samples: np.ndarray,
     vad_model: Path,
-    threshold: float = 0.5,
-    min_speech_s: float = 0.45,
-    min_silence_s: float = 0.60,
-    max_speech_s: float = 12.0,
+    threshold: float = 0.30,
+    min_speech_s: float = 0.25,
+    min_silence_s: float = 0.45,
+    max_speech_s: float = 8.0,
 ) -> list[dict[str, Any]]:
     cfg = sherpa_onnx.VadModelConfig(
         silero_vad=sherpa_onnx.SileroVadModelConfig(
@@ -294,15 +359,16 @@ def segment_with_silero_vad(
         seg = vad.front
         seg_samples = np.asarray(seg.samples, dtype=np.float32)
         start_s = seg.start / 16000.0
-        dur_s = len(seg_samples) / 16000.0
-        segments.append({
-            "start_s": round(start_s, 3),
-            "end_s": round(start_s + dur_s, 3),
-            "duration_s": round(dur_s, 3),
-            "rms_db": compute_rms_db(seg_samples),
-            "vad_fallback": False,
-            "samples": seg_samples,
-        })
+        for sub_start, sub_samples in split_long_segment(seg_samples, start_s, max_speech_s):
+            dur_s = len(sub_samples) / 16000.0
+            segments.append({
+                "start_s": round(sub_start, 3),
+                "end_s": round(sub_start + dur_s, 3),
+                "duration_s": round(dur_s, 3),
+                "rms_db": compute_rms_db(sub_samples),
+                "vad_fallback": False,
+                "samples": sub_samples,
+            })
         vad.pop()
 
     # Fallback if a short clip had speech below VAD threshold
@@ -448,9 +514,10 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Offline evaluation of authentic voices dec_15 recordings.")
     parser.add_argument("--source-dir", type=Path, default=DEFAULT_SOURCE_DIR)
     parser.add_argument("--tier", choices=["pilot", "all"], default="pilot")
-    parser.add_argument("--vad-threshold", type=float, default=0.5)
+    parser.add_argument("--vad-threshold", type=float, default=0.30)
     parser.add_argument("--max-segment-sec", type=float, default=8.0)
     parser.add_argument("--min-silence-sec", type=float, default=0.45)
+    parser.add_argument("--no-agc", action="store_true", help="Disable loudness normalization before VAD/STT.")
     parser.add_argument("--threads", type=int, default=4)
     parser.add_argument("--dry-run", action="store_true", help="Decode + Silero VAD only; skip STT/NLLB inference.")
     args = parser.parse_args()
@@ -490,6 +557,10 @@ def main() -> None:
         stem = m4a.stem.replace(" ", "_")
         wav_path = wav_dir / f"{stem}.wav"
         samples, dur_s = decode_m4a_to_wav16k(m4a, wav_path, ffmpeg_exe)
+        raw_rms = compute_rms_db(samples)
+        agc_gain = 0.0
+        if not args.no_agc:
+            samples, agc_gain = normalize_audio_agc(samples)
         segs = segment_with_silero_vad(
             samples,
             VAD_MODEL_PATH,
@@ -501,9 +572,10 @@ def main() -> None:
         total_audio_s += dur_s
         total_speech_s += speech_s
         total_segs += len(segs)
+        max_seg_s = max((s["duration_s"] for s in segs), default=0.0)
         print(
-            f"  {m4a.name:25s}  dur={dur_s:6.1f}s  segs={len(segs):3d}  "
-            f"speech={speech_s:5.1f}s ({(100.0*speech_s/dur_s if dur_s else 0):4.1f}%)"
+            f"  {m4a.name:25s}  dur={dur_s:6.1f}s  rms={raw_rms:5.1f}dB (+{agc_gain:4.1f}dB)  "
+            f"segs={len(segs):3d} (max={max_seg_s:4.1f}s)  speech={speech_s:5.1f}s ({(100.0*speech_s/dur_s if dur_s else 0):4.1f}%)"
         )
         decoded_files.append({
             "source_file": m4a.name,

@@ -62,6 +62,8 @@ class SinhalineOfflineSttPlugin : Plugin() {
 
     override fun load() {
         super.load()
+        OfflineModelCoordinator.bindContext(context)
+        OfflineModelCoordinator.setSttFootprintMb(650)
         OfflineModelCoordinator.registerSttUnloader {
             releaseContextLocked()
         }
@@ -158,6 +160,7 @@ class SinhalineOfflineSttPlugin : Plugin() {
                 ret.put("installedFiles", installedFiles)
                 ret.put("loadedModelId", loadedModelId)
                 ret.put("loadedFilename", loadedFilename)
+                ret.put("coResidentMode", OfflineModelCoordinator.canCoReside())
                 if (!whisperCppReady && sherpaLinked) {
                     ret.put(
                         "backendNote",

@@ -84,6 +84,7 @@ class SinhalineOfflineTranslatePlugin : Plugin() {
 
     override fun load() {
         super.load()
+        OfflineModelCoordinator.bindContext(context)
         OfflineModelCoordinator.registerTranslateUnloader {
             unloadLocked()
         }
@@ -182,6 +183,7 @@ class SinhalineOfflineTranslatePlugin : Plugin() {
                 ret.put("loadedModelId", loadedModelId)
                 ret.put("loadedFilename", loadedFilename)
                 ret.put("loadedRuntime", loadedRuntime)
+                ret.put("coResidentMode", OfflineModelCoordinator.canCoReside())
                 if (!ready) {
                     ret.put(
                         "backendNote",
@@ -515,14 +517,17 @@ class SinhalineOfflineTranslatePlugin : Plugin() {
         }
 
         inferenceExecutor.execute {
+            val runtime = requestedRuntime?.takeIf { it.isNotEmpty() }
+                ?: resolveActiveModelRuntimeFromManifest(filename!!, modelId)
+                ?: inferRuntimeFromFilename(filename!!)
+            if (runtime == null) {
+                call.reject("Could not determine runtime for translation model '$filename'. Ensure the active model specifies a valid runtime.")
+                return@execute
+            }
+            OfflineModelCoordinator.setTranslateFootprintMb(
+                if (runtime == NllbOnnxTranslateBackend.RUNTIME_ID) 650 else 2800
+            )
             OfflineModelCoordinator.withTranslateExclusive {
-                val runtime = requestedRuntime?.takeIf { it.isNotEmpty() }
-                    ?: resolveActiveModelRuntimeFromManifest(filename!!, modelId)
-                    ?: inferRuntimeFromFilename(filename!!)
-                if (runtime == null) {
-                    call.reject("Could not determine runtime for translation model '$filename'. Ensure the active model specifies a valid runtime.")
-                    return@withTranslateExclusive
-                }
                 val backend = backends[runtime]
                 if (backend == null) {
                     val registered = if (backends.isEmpty()) "none" else backends.keys.sorted().joinToString(", ")

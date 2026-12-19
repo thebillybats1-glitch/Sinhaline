@@ -173,7 +173,7 @@ class SherpaOnnxWhisperBackend {
                     FloatArray::class.java,
                     Int::class.javaPrimitiveType
                 )
-                acceptWaveform.invoke(stream, pcm16k, 16_000)
+                acceptWaveform.invoke(stream, normalizeForWhisper(pcm16k), 16_000)
 
                 val decode = recClass.getMethod("decode", streamClass)
                 decode.invoke(recognizer, stream)
@@ -196,6 +196,39 @@ class SherpaOnnxWhisperBackend {
     companion object {
         private const val MAX_TOKENS_PER_SECOND = "40"
         private const val MAX_CONTEXT_TOKENS = "448"
+        private const val AGC_TARGET_RMS_DB = -18.0
+        private const val AGC_MAX_GAIN_DB = 16.0
+        private const val AGC_PEAK_LIMIT = 0.95f
+
+        /**
+         * Soft-AGC loudness normalization for quiet room recordings (-25 to -30 dBFS)
+         * before Whisper mel-spectrogram extraction, capped so peaks never clip.
+         */
+        internal fun normalizeForWhisper(pcm: FloatArray): FloatArray {
+            if (pcm.isEmpty()) return pcm
+            var sumSq = 0.0
+            var peak = 0f
+            for (v in pcm) {
+                val a = kotlin.math.abs(v)
+                if (a > peak) peak = a
+                sumSq += v.toDouble() * v.toDouble()
+            }
+            val rms = kotlin.math.sqrt(sumSq / pcm.size)
+            if (rms < 1e-5) return pcm
+            val curDb = 20.0 * kotlin.math.log10(rms)
+            val gainDb = (AGC_TARGET_RMS_DB - curDb).coerceIn(0.0, AGC_MAX_GAIN_DB)
+            if (gainDb <= 0.25) return pcm
+
+            var gain = Math.pow(10.0, gainDb / 20.0).toFloat()
+            if (peak > 1e-6f && peak * gain > AGC_PEAK_LIMIT) {
+                gain = AGC_PEAK_LIMIT / peak
+            }
+            if (gain <= 1.01f) return pcm
+
+            return FloatArray(pcm.size) { i ->
+                (pcm[i] * gain).coerceIn(-AGC_PEAK_LIMIT, AGC_PEAK_LIMIT)
+            }
+        }
     }
 
     private fun createRecognizer(
