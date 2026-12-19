@@ -608,7 +608,7 @@ class SinhalineOfflineTranslatePlugin : Plugin() {
                 if (loadedFilename == null && lastLoadedFilename != null && lastLoadedRuntime != null) {
                     val reloadBackend = backends[lastLoadedRuntime]
                     val reloadFile = File(getModelsDir(), lastLoadedFilename!!)
-                    if (reloadBackend != null && reloadFile.exists() && reloadFile.length() > 0L) {
+                    if (reloadBackend != null && reloadFile.exists() && (reloadFile.isDirectory || reloadFile.length() > 0L)) {
                         if (reloadBackend.load(reloadFile.absolutePath)) {
                             loadedFilename = lastLoadedFilename
                             loadedModelId = lastLoadedModelId ?: lastLoadedFilename

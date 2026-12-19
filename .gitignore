@@ -28,8 +28,9 @@ __pycache__/
 public/vad/*
 !public/vad/.gitkeep
 
-# Python NLLB / eval tooling virtualenvs & exported model binaries
+# Python NLLB / Whisper / eval tooling virtualenvs & exported model binaries
 tools/nllb/.venv/
 tools/nllb/out/
 tools/nllb/staging/
+tools/whisper/out/
 tools/eval/.venv/
