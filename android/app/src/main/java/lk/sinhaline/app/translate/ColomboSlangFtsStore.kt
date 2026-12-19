@@ -3,7 +3,9 @@ package lk.sinhaline.app.translate
 import android.content.ContentValues
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
+import android.database.sqlite.SQLiteException
 import android.database.sqlite.SQLiteOpenHelper
+import android.util.Log
 import com.getcapacitor.JSObject
 import java.util.Locale
 
@@ -41,12 +43,12 @@ data class ColomboSlangRecord(
 }
 
 /**
- * Android SQLite FTS5 store for Colombo Sinhala/Singlish slang retrieval plus
+ * Android SQLite FTS store for Colombo Sinhala/Singlish slang retrieval plus
  * persistent user-defined slang/corrections (`user_slang_fts`).
  *
- * Uses `CREATE VIRTUAL TABLE ... USING fts5(...)` with exact normalized lookup
- * and FTS5 `MATCH` queries, prioritizing user-defined corrections ahead of the
- * built-in Colombo slang corpus during translation prompting.
+ * Uses `CREATE VIRTUAL TABLE ... USING fts5(...)` when available and falls back
+ * transparently to `fts4` (present across all Android SQLite builds) or a plain
+ * `LIKE`-searchable table if neither FTS module is compiled into system SQLite.
  */
 class ColomboSlangFtsStore(context: Context) :
     SQLiteOpenHelper(context.applicationContext, DB_NAME, null, DB_VERSION) {
@@ -61,6 +63,55 @@ class ColomboSlangFtsStore(context: Context) :
         if (oldVersion < 2) {
             // Non-destructive migration: add user_slang_meta + user_slang_fts tables
             createUserSlangTables(db)
+        }
+    }
+
+    private fun createFtsTable(db: SQLiteDatabase, tableName: String) {
+        val fts5Sql = """
+            CREATE VIRTUAL TABLE IF NOT EXISTS $tableName USING fts5(
+                entry_id UNINDEXED,
+                sinhala,
+                singlish,
+                variants,
+                english,
+                context,
+                register
+            )
+        """.trimIndent()
+        val fts4Sql = """
+            CREATE VIRTUAL TABLE IF NOT EXISTS $tableName USING fts4(
+                entry_id,
+                sinhala,
+                singlish,
+                variants,
+                english,
+                context,
+                register,
+                notindexed=entry_id
+            )
+        """.trimIndent()
+        try {
+            db.execSQL(fts5Sql)
+        } catch (e: SQLiteException) {
+            Log.w(TAG, "SQLite fts5 unavailable for $tableName (${e.message}); falling back to fts4")
+            try {
+                db.execSQL(fts4Sql)
+            } catch (e2: SQLiteException) {
+                Log.w(TAG, "SQLite fts4 unavailable for $tableName (${e2.message}); falling back to plain table")
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS $tableName (
+                        entry_id TEXT,
+                        sinhala TEXT,
+                        singlish TEXT,
+                        variants TEXT,
+                        english TEXT,
+                        context TEXT,
+                        register TEXT
+                    )
+                    """.trimIndent()
+                )
+            }
         }
     }
 
@@ -82,19 +133,7 @@ class ColomboSlangFtsStore(context: Context) :
             )
             """.trimIndent()
         )
-        db.execSQL(
-            """
-            CREATE VIRTUAL TABLE IF NOT EXISTS $FTS_TABLE USING fts5(
-                entry_id UNINDEXED,
-                sinhala,
-                singlish,
-                variants,
-                english,
-                context,
-                register
-            )
-            """.trimIndent()
-        )
+        createFtsTable(db, FTS_TABLE)
     }
 
     private fun createUserSlangTables(db: SQLiteDatabase) {
@@ -116,19 +155,7 @@ class ColomboSlangFtsStore(context: Context) :
             )
             """.trimIndent()
         )
-        db.execSQL(
-            """
-            CREATE VIRTUAL TABLE IF NOT EXISTS $USER_FTS_TABLE USING fts5(
-                entry_id UNINDEXED,
-                sinhala,
-                singlish,
-                variants,
-                english,
-                context,
-                register
-            )
-            """.trimIndent()
-        )
+        createFtsTable(db, USER_FTS_TABLE)
     }
 
     @Synchronized
@@ -357,6 +384,7 @@ class ColomboSlangFtsStore(context: Context) :
         }
 
         val db = readableDatabase
+        val safeLimit = limit.coerceAtLeast(1)
         val out = mutableListOf<ColomboSlangRecord>()
         val sql = """
             SELECT m.entry_id, m.sinhala, m.singlish, m.variants, m.english, m.register, m.context, m.updated_at
@@ -367,25 +395,64 @@ class ColomboSlangFtsStore(context: Context) :
             LIMIT ?
         """.trimIndent()
 
-        db.rawQuery(sql, arrayOf(matchExpr, limit.coerceAtLeast(1).toString())).use { cursor ->
-            var rankIdx = 0
-            while (cursor.moveToNext()) {
-                val score = 1.5 / (1.0 + rankIdx)
-                rankIdx++
-                out.add(
-                    ColomboSlangRecord(
-                        id = cursor.getString(0),
-                        sinhala = cursor.getString(1),
-                        singlish = cursor.getString(2),
-                        variants = cursor.getString(3),
-                        english = cursor.getString(4),
-                        register = cursor.getString(5),
-                        context = cursor.getString(6),
-                        score = score,
-                        source = ColomboSlangRecord.SOURCE_USER_SLANG,
-                        updatedAt = cursor.getLong(7)
+        try {
+            db.rawQuery(sql, arrayOf(matchExpr, safeLimit.toString())).use { cursor ->
+                var rankIdx = 0
+                while (cursor.moveToNext()) {
+                    val score = 1.5 / (1.0 + rankIdx)
+                    rankIdx++
+                    out.add(
+                        ColomboSlangRecord(
+                            id = cursor.getString(0),
+                            sinhala = cursor.getString(1),
+                            singlish = cursor.getString(2),
+                            variants = cursor.getString(3),
+                            english = cursor.getString(4),
+                            register = cursor.getString(5),
+                            context = cursor.getString(6),
+                            score = score,
+                            source = ColomboSlangRecord.SOURCE_USER_SLANG,
+                            updatedAt = cursor.getLong(7)
+                        )
                     )
-                )
+                }
+            }
+        } catch (e: SQLiteException) {
+            // Fallback for plain table when neither fts5 nor fts4 is available
+            val likePattern = "%$norm%"
+            val likeSql = """
+                SELECT entry_id, sinhala, singlish, variants, english, register, context, updated_at
+                FROM $USER_META_TABLE
+                WHERE norm_sinhala LIKE ?
+                   OR norm_singlish LIKE ?
+                   OR norm_variants LIKE ?
+                   OR norm_english LIKE ?
+                ORDER BY updated_at DESC
+                LIMIT ?
+            """.trimIndent()
+            db.rawQuery(
+                likeSql,
+                arrayOf(likePattern, likePattern, likePattern, likePattern, safeLimit.toString())
+            ).use { cursor ->
+                var rankIdx = 0
+                while (cursor.moveToNext()) {
+                    val score = 1.5 / (1.0 + rankIdx)
+                    rankIdx++
+                    out.add(
+                        ColomboSlangRecord(
+                            id = cursor.getString(0),
+                            sinhala = cursor.getString(1),
+                            singlish = cursor.getString(2),
+                            variants = cursor.getString(3),
+                            english = cursor.getString(4),
+                            register = cursor.getString(5),
+                            context = cursor.getString(6),
+                            score = score,
+                            source = ColomboSlangRecord.SOURCE_USER_SLANG,
+                            updatedAt = cursor.getLong(7)
+                        )
+                    )
+                }
             }
         }
         return out
@@ -439,6 +506,7 @@ class ColomboSlangFtsStore(context: Context) :
         }
 
         val db = readableDatabase
+        val safeLimit = limit.coerceAtLeast(1)
         val out = mutableListOf<ColomboSlangRecord>()
         val sql = """
             SELECT m.entry_id, m.sinhala, m.singlish, m.variants, m.english, m.register, m.context
@@ -448,24 +516,61 @@ class ColomboSlangFtsStore(context: Context) :
             LIMIT ?
         """.trimIndent()
 
-        db.rawQuery(sql, arrayOf(matchExpr, limit.coerceAtLeast(1).toString())).use { cursor ->
-            var rankIdx = 0
-            while (cursor.moveToNext()) {
-                val score = 1.0 / (1.0 + rankIdx)
-                rankIdx++
-                out.add(
-                    ColomboSlangRecord(
-                        id = cursor.getString(0),
-                        sinhala = cursor.getString(1),
-                        singlish = cursor.getString(2),
-                        variants = cursor.getString(3),
-                        english = cursor.getString(4),
-                        register = cursor.getString(5),
-                        context = cursor.getString(6),
-                        score = score,
-                        source = ColomboSlangRecord.SOURCE_COLOMBO_SLANG
+        try {
+            db.rawQuery(sql, arrayOf(matchExpr, safeLimit.toString())).use { cursor ->
+                var rankIdx = 0
+                while (cursor.moveToNext()) {
+                    val score = 1.0 / (1.0 + rankIdx)
+                    rankIdx++
+                    out.add(
+                        ColomboSlangRecord(
+                            id = cursor.getString(0),
+                            sinhala = cursor.getString(1),
+                            singlish = cursor.getString(2),
+                            variants = cursor.getString(3),
+                            english = cursor.getString(4),
+                            register = cursor.getString(5),
+                            context = cursor.getString(6),
+                            score = score,
+                            source = ColomboSlangRecord.SOURCE_COLOMBO_SLANG
+                        )
                     )
-                )
+                }
+            }
+        } catch (e: SQLiteException) {
+            // Fallback for plain table when neither fts5 nor fts4 is available
+            val likePattern = "%$norm%"
+            val likeSql = """
+                SELECT entry_id, sinhala, singlish, variants, english, register, context
+                FROM $META_TABLE
+                WHERE norm_sinhala LIKE ?
+                   OR norm_singlish LIKE ?
+                   OR norm_variants LIKE ?
+                   OR norm_english LIKE ?
+                LIMIT ?
+            """.trimIndent()
+            db.rawQuery(
+                likeSql,
+                arrayOf(likePattern, likePattern, likePattern, likePattern, safeLimit.toString())
+            ).use { cursor ->
+                var rankIdx = 0
+                while (cursor.moveToNext()) {
+                    val score = 1.0 / (1.0 + rankIdx)
+                    rankIdx++
+                    out.add(
+                        ColomboSlangRecord(
+                            id = cursor.getString(0),
+                            sinhala = cursor.getString(1),
+                            singlish = cursor.getString(2),
+                            variants = cursor.getString(3),
+                            english = cursor.getString(4),
+                            register = cursor.getString(5),
+                            context = cursor.getString(6),
+                            score = score,
+                            source = ColomboSlangRecord.SOURCE_COLOMBO_SLANG
+                        )
+                    )
+                }
             }
         }
         return out
@@ -530,6 +635,7 @@ class ColomboSlangFtsStore(context: Context) :
     }
 
     companion object {
+        private const val TAG = "ColomboSlangFtsStore"
         private const val DB_NAME = "sinhaline_colombo_slang_fts.db"
         private const val DB_VERSION = 2
         private const val META_TABLE = "colombo_slang_meta"

@@ -79,6 +79,11 @@ class NllbOnnxTranslateBackend : NativeTranslateBackend {
                     setIntraOpNumThreads(INTRA_OP_THREADS)
                     setInterOpNumThreads(INTER_OP_THREADS)
                     setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
+                    // Reduce mobile peak RAM: disable CPU arena retention, memory pattern
+                    // caching across dynamic KV-cache shapes, and duplicate weight prepacking.
+                    setCPUArenaAllocator(false)
+                    setMemoryPatternOptimization(false)
+                    addConfigEntry("session.disable_prepacking", "1")
                 }
 
                 val enc = env.createSession(pack.encoderFile.absolutePath, opts)
