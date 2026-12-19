@@ -122,3 +122,29 @@ In Phase C, `NllbOnnxTranslateBackend.kt` will only need **2 `OrtSession`s** (`e
    - Reuse the saved encoder/decoder KV `OnnxTensor`s (closing replaced decoder KV tensors on each step to prevent native memory leaks!).
    - Pass `input_ids: int64[1, 1]` = `[last_token_id]`, `use_cache_branch = [true]`.
    - Stop on `tokenId == 2` (`</s>`) or `maxNewTokens = 128`.
+
+---
+
+## 6. Phase C+ On-Device Optimization & Galaxy S24 Verification
+
+Measured on **Samsung Galaxy S24 (`SM-S921B`, Android 17, `arm64-v8a`)** using [`tools/nllb/phase_c/tie_weights.py`](tie_weights.py) (`--share-encoder-embed`) and ORT session tuning in `NllbOnnxTranslateBackend.kt` (`c5c597a`, `c05909e`, `8e1dbe5`):
+
+- **Root cause of duplicate weights:** `embed_tokens.weight_quantized` (`[256206, 1024]`, 250.20 MB), `model.shared.weight_quantized_merged_0` (250.20 MB), and `onnx::MatMul_3416_quantized_merged_0` (`[1024, 256206]`, 250.20 MB) were exact copies/transpose (`max diff = 0`, identical `scale=0.012446385`, `zero_point=134`).
+- **Fixes applied:**
+  1. Disabled ORT CPU arena retention, memory pattern caching, and duplicate weight prepacking (`session.disable_prepacking = "1"`).
+  2. Rewrote both `If` decoder branches to compute `Transpose(MatMulInteger(W, X^T))` against `model.shared.weight_quantized_merged_0` (**−250.20 MB**).
+  3. Deduplicated encoder + decoder embeddings into a single memory-mapped external data file `shared_embed.onnx_data` (**−250.20 MB**).
+
+| Metric | 1. Original Merged | 2. ORT Tuning (`c5c597a`) | 3. + Tied `lm_head` (`c05909e`) | 4. + Shared Embed (`8e1dbe5`) | Total Gain |
+| :--- | ---: | ---: | ---: | ---: | ---: |
+| **ONNX Disk Size** | 1,101.4 MB | 1,101.4 MB | 851.2 MB | **601.0 MB** | **−500.4 MB (−45.4%)** |
+| **ZIP Pack Size (incl. `.spm.fb`)** | 1,111.5 MB | 1,111.5 MB | — | **611.1 MB** | **−500.4 MB (−45.0%)** |
+| **Total App PSS (RAM)** | 2,678 MB | 1,387 MB | 1,159 MB | **907 MB** | **−1,771 MB (−66.1%)** |
+| **Total App RSS** | 2,701 MB | 1,453 MB | 1,277 MB | **1,029 MB** | **−1,672 MB (−61.9%)** |
+| **Native Heap PSS** | 2,443 MB | 1,201 MB | 977 MB | **459 MB** | **−1,984 MB (−81.2%)** |
+| **Swap PSS** | 74.7 MB | 45.6 MB | 0.2 MB | **0.2 MB** | **−74.5 MB (−99.7%)** |
+| **Cold Load Time** | 5,020 ms | 3,708 ms | 3,185 ms | **1,705 ms** | **−3,315 ms (−66.0%)** |
+| **Translate Latency** | 174 ms | 390 ms | 372 ms | **427 ms** | Sub-0.45 s on-device |
+| **Parity** | Baseline | Exact | 5/5 `exact_ids=True` | **5/5 `exact_ids=True`** | `logits_max_eq=True` |
+
+*(Also fixed Android 17 `SQLiteException: no such module: fts5` in `ColomboSlangFtsStore.kt` via automatic `fts5` → `fts4` → plain-table `LIKE` fallback.)*

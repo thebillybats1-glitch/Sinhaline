@@ -32,7 +32,8 @@ object NllbPackValidator {
         val languages: List<String>,
         val encoderFile: File,
         val mergedDecoderFile: File,
-        val tokenizerFile: File
+        val tokenizerFile: File,
+        val externalDataFiles: List<File> = emptyList()
     )
 
     data class PackValidationResult(
@@ -128,6 +129,33 @@ object NllbPackValidator {
             errorMessage = "Invalid NLLB pack '$name': missing tokenizer file (sentencepiece.bpe.spm.fb or sentencepiece.bpe.model)."
         )
 
+        val externalDataFiles = mutableListOf<File>()
+        val extArray = json.optJSONArray("externalData")
+        if (extArray != null) {
+            for (i in 0 until extArray.length()) {
+                val relName = extArray.optString(i, "").trim().replace('\\', '/')
+                if (relName.isEmpty() || relName.contains("..") || relName.startsWith("/")) {
+                    return PackValidationResult(
+                        false,
+                        errorMessage = "Invalid pack.json: unsafe externalData entry '$relName'."
+                    )
+                }
+                val extFile = File(packDir, relName)
+                if (!extFile.exists() || !extFile.isFile || extFile.length() <= 0L) {
+                    return PackValidationResult(
+                        false,
+                        errorMessage = "Invalid NLLB pack '$name': missing external data file '$relName'."
+                    )
+                }
+                externalDataFiles.add(extFile)
+            }
+        } else {
+            val sharedEmbed = File(packDir, "shared_embed.onnx_data")
+            if (sharedEmbed.exists() && sharedEmbed.isFile && sharedEmbed.length() > 0L) {
+                externalDataFiles.add(sharedEmbed)
+            }
+        }
+
         return PackValidationResult(
             valid = true,
             pack = ValidatedPack(
@@ -138,7 +166,8 @@ object NllbPackValidator {
                 languages = languages,
                 encoderFile = encoderFile,
                 mergedDecoderFile = mergedDecoderFile,
-                tokenizerFile = tokenizerFile
+                tokenizerFile = tokenizerFile,
+                externalDataFiles = externalDataFiles
             )
         )
     }

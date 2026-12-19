@@ -44,7 +44,7 @@ Prebuilt debug APKs are placed in [`releases/`](releases/). Release builds targe
 
 | Component | Version / Status |
 | :--- | :--- |
-| `com.microsoft.onnxruntime:onnxruntime-android` | `1.20.0` |
+| `com.microsoft.onnxruntime:onnxruntime-android` | `1.20.0` *(NLLB-200 tied+shared INT8: 611 MB pack, 907 MB S24 PSS, 1.7 s load)* |
 | `com.google.ai.edge.litertlm:litertlm-android` | `0.20.1` *(optional / experimental)* |
 | `google/sentencepiece` (SentencePiece Lite amalgamated) | `v0.2.3` (`flatc v25.12.19`) |
 | `sherpa-onnx.aar` | Bundled in `android/app/libs/` *(live VAD/diarization + Whisper ONNX)* |
